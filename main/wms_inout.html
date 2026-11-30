@@ -10,6 +10,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-storage-compat.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="/wms_slip.js"></script>
+<script src="/wms_inout_sync.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
 :root{--bg:#0B1220;--card:#141E33;--bd:#26344F;--tx:#E8EEF7;--sub:#8597B0;--accent:#3B82F6;--green:#34D399;--red:#F87171;--amber:#FBBF24;--in:#60A5FA;--out:#FB923C;}
@@ -117,7 +118,7 @@ firebase.initializeApp({
 var auth=firebase.auth(), db=firebase.database();
 var QS=new URLSearchParams(location.search);
 var GID=QS.get('gid')||localStorage.getItem('wms_adminGroupId')||'', WANT_WID=QS.get('wid')||'';
-var USER=null, WHS=[], SEL='', RECS={}, LIVE={}, PRODUCTS=[];
+var USER=null, WHS=[], SEL='', RECS={}, LIVE={}, PRODUCTS=[], TX={}, TXLIM=4000;
 var FLT={from:'', to:'', type:''};
 var PTYPES=['아주','KPP','기타'];
 /* 엑셀에서 온 값 → 세 가지 중 하나 (비면 그대로 비움) */
@@ -183,8 +184,9 @@ function listenAll(){
     [['inoutRecs/'+w.id,function(v){RECS[w.id]=v||{};}],
      ['warehouses/'+w.id+'/inQ',function(v){(LIVE[w.id]=LIVE[w.id]||{}).inQ=v;}],
      ['warehouses/'+w.id+'/voiceOut',function(v){(LIVE[w.id]=LIVE[w.id]||{}).voiceOut=v||{};}],
-     ['warehouses/'+w.id+'/useLot',function(v){(LIVE[w.id]=LIVE[w.id]||{}).useLot=!!v;}]].forEach(function(x){
-      var ref=db.ref(x[0]);
+     ['warehouses/'+w.id+'/useLot',function(v){(LIVE[w.id]=LIVE[w.id]||{}).useLot=!!v;}],
+     ['txLogs/'+w.id,function(v){TX[w.id]=v||{};},true]].forEach(function(x){
+      var ref=x[2]?db.ref(x[0]).orderByKey().limitToLast(TXLIM):db.ref(x[0]);
       var cb=ref.on('value',function(s){x[1](s.val());scheduleRender();},function(e){console.warn(x[0],e);});
       _offs.push(function(){ref.off('value',cb);});
     });
@@ -312,6 +314,7 @@ function renderList(){
     +'<span class="chip in">입고 '+s.in.n+'건 · '+s.in.p+'팔 · '+s.in.q.toLocaleString()+'개</span>'
     +'<span class="chip out">출고 '+s.out.n+'건 · '+s.out.p+'팔 · '+s.out.q.toLocaleString()+'개</span>'
     +(s.slipWait?'<span class="chip" style="color:var(--amber)">📷 전표 촬영 필요 '+s.slipWait+'건</span>':'')
+    +recoChip()
   +'</div>';
   if(!list.length){h+='<div class="note">이 기간에 기록이 없어요.</div></div>';return h;}
   var LC=lotCol(list);
@@ -332,11 +335,11 @@ function renderList(){
       +'<td class="n">'+(num(r.qty)?num(r.qty).toLocaleString():'')+'</td>'
       +'<td>'+esc(r.ptype||'')+'</td>'
       +'<td><span class="'+slipCls+'"'+(n?' data-act="slipview"'+a:'')+'>'+esc(slipText(r))+'</span></td>'
-      +'<td class="memo">'+esc(r.note||'')+(r.src==='voice'?' <span class="note">(음성)</span>':'')+'</td>'
+      +'<td class="memo">'+esc(r.note||'')+(r.src==='voice'?' <span class="note">(음성)</span>':'')+(r.src==='unit'?' <span class="note">(유닛)</span>':'')+'</td>'
       +'<td class="'+st.c+'">'+st.t+'</td>'
       +'<td><button class="ib" data-act="recedit"'+a+' title="수정 (상품명·유통기한·파렛트수·제품수량 등)">✏️</button> '
         +'<button class="ib" data-act="slipadd"'+a+' title="전표 사진 추가 (여러 장 가능)">📷</button> '
-        +(r.status==='reg'?'<button class="ib" data-act="unreg"'+a+' title="등록 취소 (아직 적치·출고 전일 때)">↩</button> ':'')
+        +(r.status==='reg'&&!r.auto?'<button class="ib" data-act="unreg"'+a+' title="등록 취소 (아직 적치·출고 전일 때)">↩</button> ':'')
         +'<button class="ib" data-act="recdel"'+a+' title="기록 삭제">🗑</button></td>'
     +'</tr>';
   });
@@ -477,15 +480,17 @@ function unregister(wid,rid){
    등록된 출고: 출고대기(voiceOut)의 상품·유통기한·팔 수(남은 팔도 같은 만큼)를 맞춘다. */
 function editRec(wid,rid){
   var r=(RECS[wid]||{})[rid];if(!r)return;
-  var reg=r.status==='reg', isIn=r.type!=='out';
+  var reg=r.status==='reg', isIn=r.type!=='out', auto=!!r.auto;
   var placed=0, waiting=0, lot=lotOn(wid)||!!r.lot;
+  if(auto)reg=false;   /* 유닛·음성에서 바로 한 기록 — 입고대기·출고대기와 묶이지 않음, 기록과 유닛 입출고 일지만 고침 */
   if(reg&&isIn){var have={};inQArr(wid).forEach(function(x){have[x.id]=1;});(r.inIds||[]).forEach(function(id){if(have[id])waiting++;else placed++;});}
   var outDone=0;
   if(reg&&!isIn){var vo=(LIVE[wid]&&LIVE[wid].voiceOut||{})[r.voId];if(vo)outDone=Math.max(0,(+vo.total||0)-(+vo.left||0));else outDone=num(r.pallets);}
   function inp(k,lbl,v,ph,cls,mode){return '<label class="'+(cls||'')+'">'+lbl+'<input class="pi" data-e="'+k+'" value="'+esc(v==null?'':v)+'"'+(ph?' placeholder="'+esc(ph)+'"':'')+(mode?' inputmode="'+mode+'"':'')+'></label>';}
   var ov=document.createElement('div');ov.className='ov';
   ov.innerHTML='<div class="ovb" style="max-width:520px">'
-    +'<div class="ch"><h2>✏️ '+(isIn?'입고':'출고')+' 기록 수정</h2><span class="s">'+esc(whName(wid))+' · '+(reg?statusText(r).t:'예정')+'</span><span class="sp"></span><button class="btn" data-x>닫기</button></div>'
+    +'<div class="ch"><h2>✏️ '+(isIn?'입고':'출고')+' 기록 수정</h2><span class="s">'+esc(whName(wid))+' · '+(auto?(r.src==='voice'?'음성':'유닛')+'에서 한 기록':(reg?statusText(r).t:'예정'))+'</span><span class="sp"></span><button class="btn" data-x>닫기</button></div>'
+    +(auto?'<div class="ewarn">'+(r.src==='voice'?'음성명령':'창고 유닛')+'에서 바로 한 기록이에요. 여기서 고치면 이 기록과 <b>유닛 입출고 현황(일지)</b>이 같이 바뀌고, 실제 재고 칸·입고대기는 그대로예요.</div>':'')
     +(reg&&isIn&&placed?'<div class="ewarn">이미 적치된 <b>'+placed+'팔</b>은 여기서 바뀌지 않아요(창고 화면 「슬롯 수정」에서 고쳐 주세요). 입고대기에 남은 <b>'+waiting+'팔</b>과 기록만 바뀝니다. 파렛트수는 '+placed+'팔 밑으로 줄일 수 없어요.</div>':'')
     +(reg&&!isIn&&outDone?'<div class="ewarn">이미 <b>'+outDone+'팔</b>이 출고됐어요. 파렛트수는 '+outDone+'팔 밑으로 줄일 수 없어요.</div>':'')
     +'<div class="ef">'
@@ -523,7 +528,7 @@ function editRec(wid,rid){
     function bad(t){msg.style.color='var(--red)';msg.textContent=t;}
     if(!nv.product)return bad('상품명을 적어 주세요');
     if(nv.exp&&!validExp(nv.exp))return bad('유통기한은 YYMMDD 로 적어 주세요');
-    if(reg&&!(num(nv.pallets)>0))return bad('파렛트수를 적어 주세요');
+    if((reg||auto)&&!(num(nv.pallets)>0))return bad('파렛트수를 적어 주세요');
     if(reg&&isIn&&!(num(nv.per)>0))return bad('파렛트당 수량을 적어 주세요');
     if(reg&&isIn&&num(nv.pallets)<placed)return bad('이미 적치된 '+placed+'팔보다 적게 줄일 수 없어요');
     if(reg&&!isIn&&num(nv.pallets)<outDone)return bad('이미 출고된 '+outDone+'팔보다 적게 줄일 수 없어요');
@@ -536,6 +541,7 @@ function saveRec(wid,rid,nv){
   var r=(RECS[wid]||{})[rid];if(!r)return Promise.reject(new Error('기록이 없어요'));
   var u={date:nv.date,vehicle:nv.vehicle,product:nv.product,exp:nv.exp,lot:nv.lot||null,pallets:nv.pallets,per:nv.per,qty:nv.qty,qtyManual:nv.qtyManual,ptype:nv.ptype,slipReq:nv.slipReq,note:nv.note};
   if(r.status!=='reg') return db.ref('inoutRecs/'+wid+'/'+rid).update(u).then(function(){return '';});
+  if(r.auto) return saveAutoRec(wid,rid,r,u);
   var ps=[], info='', newP=num(nv.pallets), per=num(nv.per), lot=nv.lot||'';
   if(r.type!=='out'){
     var newIds=null, added=0, removed=0;
@@ -591,8 +597,31 @@ function saveRec(wid,rid,nv){
   }).then(function(){return info;});
 }
 
+/* 유닛·음성에서 바로 한 기록(auto) 수정 — 이 기록이 대신하는 txLogs 를 첫 줄 하나로 합쳐 같은 값으로 맞춘다 (유닛 입출고 현황과 같은 수) */
+function recTxKeys(r){return (r.txKeys&&r.txKeys.length)?r.txKeys.slice():(r.txKey?[r.txKey]:[]);}
+function saveAutoRec(wid,rid,r,u){
+  var keys=recTxKeys(r), p=num(u.pallets)||1, q=num(u.qty);
+  if(!keys.length)return db.ref('inoutRecs/'+wid+'/'+rid).update(u).then(function(){return '';});
+  var k0=keys[0];
+  return db.ref('txLogs/'+wid+'/'+k0).get().then(function(s){
+    var o=Object.assign({id:uid(),type:r.type==='out'?'out':'in'},s.val()||{},{date:u.date,name:u.product,exp:u.exp||'',pallets:p,qty:q});
+    if(u.lot)o.lot=u.lot;else delete o.lot;
+    var tu={};tu[k0]=o;keys.slice(1).forEach(function(k){tu[k]=null;});
+    return db.ref('txLogs/'+wid).update(tu);
+  }).then(function(){
+    u.txKey=k0;u.txKeys=[k0];
+    return db.ref('inoutRecs/'+wid+'/'+rid).update(u);
+  }).then(function(){return '유닛 입출고 현황도 같이 고침';});
+}
 function delRec(wid,rid){
   var r=(RECS[wid]||{})[rid];if(!r)return;
+  if(r.auto){
+    if(!confirm((r.src==='voice'?'음성명령':'창고 유닛')+'에서 바로 한 기록이에요. 지우면 유닛 입출고 현황(일지)에서도 같이 빠집니다.\n(재고 칸·입고대기는 그대로예요)\n\n지울까요?'))return;
+    var du={};recTxKeys(r).forEach(function(k){du[k]=null;});
+    delete RECS[wid][rid];
+    (Object.keys(du).length?db.ref('txLogs/'+wid).update(du):Promise.resolve()).then(function(){return db.ref('inoutRecs/'+wid+'/'+rid).remove();}).then(function(){toast('지웠어요 (유닛 입출고 현황에서도 뺐어요)');}).catch(fail);
+    return;
+  }
   if(r.status==='reg'&&!confirm('등록된 기록입니다. 기록만 지울까요?\n(입고대기·출고대기·적치된 재고는 그대로 남습니다)'))return;
   if(r.status!=='reg'&&(r.product||r.pallets)&&!confirm('이 기록을 지울까요?'))return;
   var sl=r.slips||{};
@@ -630,6 +659,95 @@ function slipView(wid,rid){
     +'</div>';
   ov.onclick=function(e){if(e.target===ov||e.target.hasAttribute('data-x'))document.body.removeChild(ov);};
   document.body.appendChild(ov);
+}
+
+/* ── 🔄 유닛 현황 대조 — 창고 유닛 「입출고 현황」(txLogs, 투데이·어제·그제 합) 과 이 페이지 기록이 같은지
+   · 유닛에만 있는 일지(이 페이지 기록에 안 묶인 txLogs, 출고대기 건 voId 제외) → 골라서 기록에 담기
+   · 기록이 대신하는 일지의 파렛트 수가 다르거나 일지가 지워진 기록 → 수정·삭제
+   기간 = 위 필터 기간, 창고 = 위에서 고른 창고(전체면 전체) */
+function txArr(wid){var o=TX[wid]||{};return Object.keys(o).sort().map(function(k){return o[k]?{k:k,e:o[k]}:null;}).filter(Boolean);}
+function inPeriod(d){d=d||'';return !(FLT.from&&d<FLT.from)&&!(FLT.to&&d>FLT.to);}
+function recoCompute(){
+  var res={unit:{in:0,out:0},here:{in:0,out:0},only:[],diff:[],ready:true};
+  (SEL?[SEL]:WHS.map(function(w){return w.id;})).forEach(function(wid){
+    if(!TX[wid]){res.ready=false;return;}
+    var recs=recsOf(wid), linked={}, tx=txArr(wid), oldest=tx.length>=TXLIM&&tx[0]?tx[0].k:'';
+    recs.forEach(function(r){recTxKeys(r).forEach(function(k){linked[k]=1;});});
+    tx.forEach(function(x){var e=x.e;if(!inPeriod(e.date))return;var t=e.type==='out'?'out':'in';res.unit[t]+=num(e.pallets)||1;
+      if(!linked[x.k]&&!e.voId)res.only.push({wid:wid,k:x.k,e:e});});
+    recs.forEach(function(r){
+      if(r.status!=='reg'||!inPeriod(r.date))return;
+      var t=r.type==='out'?'out':'in', p=num(r.pallets);
+      if(t==='out'&&r.voId&&!r.auto){var vo=((LIVE[wid]&&LIVE[wid].voiceOut)||{})[r.voId];if(vo)p=Math.max(0,(+vo.total||0)-(+vo.left||0));}
+      res.here[t]+=p;
+      var keys=recTxKeys(r);if(!keys.length||!(r.auto||t==='in'))return;
+      var sum=0, miss=0, old=false;
+      keys.forEach(function(k){var e=(TX[wid]||{})[k];if(e)sum+=num(e.pallets)||1;else if(oldest&&k<oldest)old=true;else miss++;});
+      if(old)return;   /* 불러온 범위보다 오래된 일지 — 판단 안 함 */
+      if(miss||sum!==num(r.pallets))res.diff.push({wid:wid,r:r,unitP:sum,miss:miss,all:miss===keys.length});
+    });
+  });
+  res.ok=res.ready&&!res.only.length&&!res.diff.length;
+  return res;
+}
+function recoChip(){
+  var c=recoCompute();if(!c.ready)return '';
+  if(c.ok)return '<span class="chip edl" data-act="reco" style="color:var(--green)" title="창고 유닛 입출고 현황과 대조">🔄 유닛 현황과 일치 ✅</span>';
+  var n=c.only.length+c.diff.length;
+  return '<span class="chip edl" data-act="reco" style="color:var(--amber)" title="눌러서 대조·맞추기">⚠ 유닛 현황과 차이 '+n+'건 — 대조하기</span>';
+}
+function recoGroups(only){
+  var m={}, order=[];
+  only.forEach(function(x){var e=x.e, k=[x.wid,e.date||'',e.type,String(e.name||'').trim(),e.exp||'',e.lot||''].join('|');
+    if(!m[k]){m[k]={wid:x.wid,e:e,items:[],pallets:0,qty:0};order.push(k);}
+    m[k].items.push({txKey:x.k,entry:e});m[k].pallets+=num(e.pallets)||1;m[k].qty+=num(e.qty);});
+  return order.map(function(k){var g=m[k];
+    /* 같은 상품의 예정 출고(출고대기) 기록이 있으면 예전 음성 출고일 수 있어 기본으로 안 고름 */
+    g.risky=g.e.type==='out'&&recsOf(g.wid).some(function(r){return r.type==='out'&&r.status==='reg'&&r.voId&&!r.auto&&String(r.product||'').trim()===String(g.e.name||'').trim();});
+    return g;}).sort(function(a,b){return (b.e.date||'').localeCompare(a.e.date||'');});
+}
+function recoOpen(){
+  var c=recoCompute();
+  if(!c.ready){toast('유닛 입출고 현황을 아직 불러오는 중이에요. 잠시 뒤 다시 눌러 주세요.');return;}
+  var gs=recoGroups(c.only);
+  var ov=document.createElement('div');ov.className='ov';
+  function row(lbl,a,b){var same=a===b;return '<tr><td>'+lbl+'</td><td class="n">'+a+'팔</td><td class="n">'+b+'팔</td><td style="color:'+(same?'var(--green)':'var(--amber)')+'">'+(same?'✅ 같음':'⚠ '+(b-a>0?'+':'')+(b-a)+'팔')+'</td></tr>';}
+  var h='<div class="ovb" style="max-width:860px">'
+    +'<div class="ch"><h2>🔄 유닛 현황 대조</h2><span class="s">'+esc(SEL?whName(SEL):'전체 창고')+' · '+esc(FLT.from||'처음')+' ~ '+esc(FLT.to||'끝')+'</span><span class="sp"></span><button class="btn" data-x>닫기</button></div>'
+    +'<div class="note" style="margin-bottom:8px">창고 유닛의 「입출고 현황」(투데이·어제·그제…)은 입출고 일지를 세요. 이 페이지 기록과 같은 수여야 맞습니다. 출고대기에 걸린 출고는 그 등록 기록이 나간 만큼으로 셉니다.</div>'
+    +'<div class="tw" style="margin-bottom:12px"><table class="lt" style="min-width:0"><thead><tr><th>구분</th><th>유닛 입출고 현황</th><th>입출고관리 기록</th><th></th></tr></thead><tbody>'
+    +row('입고',c.unit.in,c.here.in)+row('출고',c.unit.out,c.here.out)+'</tbody></table></div>'
+    +(c.ok?'<div class="note" style="color:var(--green);margin-bottom:8px">✅ 빠진 기록도, 수가 다른 기록도 없어요.'+(c.unit.in!==c.here.in||c.unit.out!==c.here.out?' (합이 다른 건 예정 날짜와 실제 처리 날짜가 달라서예요)':'')+'</div>':'');
+  if(gs.length){
+    h+='<div class="ch" style="margin-top:4px"><h2 style="font-size:14px">유닛에만 있는 입출고 '+gs.length+'줄</h2><span class="s">여기 기록에 없는 것 — 골라서 담으면 비고에 「유닛에서 …」로 들어가요</span></div>'
+      +'<div class="tw" style="margin-bottom:8px"><table class="lt" style="min-width:0"><thead><tr><th><input type="checkbox" data-all checked></th><th>날짜</th><th>구분</th>'+(SEL?'':'<th>창고</th>')+'<th>상품명</th><th>유통기한</th><th>파렛트</th><th>제품수량</th><th></th></tr></thead><tbody>'
+      +gs.map(function(g,i){var e=g.e;return '<tr><td><input type="checkbox" data-g="'+i+'"'+(g.risky?'':' checked')+'></td><td>'+esc(e.date||'')+'</td><td><span class="tg '+(e.type==='out'?'out':'in')+'">'+(e.type==='out'?'출고':'입고')+'</span></td>'+(SEL?'':'<td>'+esc(whName(g.wid))+'</td>')+'<td><b>'+esc(e.name||'')+'</b>'+(e.lot?' <span class="note">'+esc(e.lot)+'</span>':'')+'</td><td>'+esc(fmtExp(e.exp))+'</td><td class="n">'+g.pallets+'</td><td class="n">'+(g.qty?g.qty.toLocaleString():'')+'</td><td class="memo">'+(g.risky?'<span style="color:var(--amber)">같은 상품 예정 출고 기록이 있어요 — 그 건이면 담지 마세요</span>':'')+'</td></tr>';}).join('')
+      +'</tbody></table></div>'
+      +'<div class="pfoot" style="margin-bottom:12px"><span class="sp"></span><button class="btn go" data-imp>선택한 줄 기록에 담기</button></div>';
+  }
+  if(c.diff.length){
+    h+='<div class="ch"><h2 style="font-size:14px">유닛과 수가 다른 기록 '+c.diff.length+'줄</h2><span class="s">✏️ 로 고치면 유닛 일지도 같이 맞춰져요 (유닛·음성에서 한 기록)</span></div>'
+      +'<div class="tw"><table class="lt" style="min-width:0"><thead><tr><th>날짜</th><th>구분</th>'+(SEL?'':'<th>창고</th>')+'<th>상품명</th><th>여기</th><th>유닛</th><th></th></tr></thead><tbody>'
+      +c.diff.map(function(d){var r=d.r, a=' data-wid="'+d.wid+'" data-rid="'+r._id+'"';return '<tr><td>'+esc(r.date||'')+'</td><td><span class="tg '+(r.type==='out'?'out':'in')+'">'+(r.type==='out'?'출고':'입고')+'</span></td>'+(SEL?'':'<td>'+esc(whName(d.wid))+'</td>')+'<td><b>'+esc(r.product||'')+'</b></td><td class="n">'+num(r.pallets)+'팔</td><td class="n">'+(d.all?'<span style="color:var(--red)">일지에서 지워짐</span>':d.unitP+'팔'+(d.miss?' (일부 지워짐)':''))+'</td><td><button class="ib" data-act="recedit"'+a+' data-close>✏️</button> <button class="ib" data-act="recdel"'+a+' data-close>🗑</button></td></tr>';}).join('')
+      +'</tbody></table></div>';
+  }
+  h+='</div>';
+  ov.innerHTML=h;
+  document.body.appendChild(ov);
+  function close(){if(ov.parentNode)ov.parentNode.removeChild(ov);}
+  ov.addEventListener('click',function(e){
+    if(e.target===ov||e.target.hasAttribute('data-x')||e.target.hasAttribute('data-close')){close();return;}
+    if(e.target.hasAttribute('data-imp')){
+      var pick=[].slice.call(ov.querySelectorAll('[data-g]')).filter(function(x){return x.checked;}).map(function(x){return gs[+x.getAttribute('data-g')];});
+      if(!pick.length){toast('담을 줄을 골라 주세요');return;}
+      var tot=pick.reduce(function(a,g){return a+g.pallets;},0);
+      if(!confirm(pick.length+'줄('+tot+'팔)을 입출고관리 기록에 담을까요?'))return;
+      var by2={};pick.forEach(function(g){var k=g.wid+'|'+g.e.type;(by2[k]=by2[k]||{wid:g.wid,type:g.e.type,items:[]}).items=by2[k].items.concat(g.items);});
+      Promise.all(Object.keys(by2).map(function(k){var b=by2[k];return WMSInoutSync.mirror(db,b.wid,b.items,b.type==='out'?'유닛에서 출고 (대조로 담음)':'유닛에서 입고 (대조로 담음)','unit',by());}))
+        .then(function(){close();toast(pick.length+'줄을 기록에 담았어요');}).catch(fail);
+    }
+  });
+  ov.addEventListener('change',function(e){if(e.target.hasAttribute('data-all')){var v=e.target.checked;[].slice.call(ov.querySelectorAll('[data-g]')).forEach(function(x){x.checked=v;});}});
 }
 
 /* ── 엑셀 ── */
@@ -863,6 +981,7 @@ document.addEventListener('click',function(e){
   else if(a==='upl'){uploadXls();}
   else if(a==='pdf'){pdfReport();}
   else if(a==='fee'){feeXls();}
+  else if(a==='reco'){recoOpen();}
   else if(a==='mon'){var m=t.getAttribute('data-m');if(m==='all'){FLT.from='';FLT.to='';}else{var d=new Date();d.setDate(1);d.setMonth(d.getMonth()+(+m));FLT.from=ymd(d);var e2=new Date(d.getFullYear(),d.getMonth()+1,0);FLT.to=ymd(e2);}render();}
 });
 

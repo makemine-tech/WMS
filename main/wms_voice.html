@@ -11,6 +11,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-storage-compat.js"></script>
 <script src="/wms_slip.js"></script>
 <script src="/wms_voice_parse.js"></script>
+<script src="/wms_inout_sync.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
 :root{--bg:#0B1220;--card:#141E33;--bd:#26344F;--tx:#E8EEF7;--sub:#8597B0;--accent:#3B82F6;--green:#34D399;--red:#F87171;--amber:#FBBF24;}
@@ -909,6 +910,8 @@ function actRegister(){
     U.ACTIVE.in=d.product+'|'+String(d.exp||'')+'|'+(+d.qty||1);
     U.UNDO.push({t:'reg', ids:items.map(function(x){return x.id;}), txKey:txRef.key, label:'입고대기 등록 · '+d.product+' '+d.pallets+'팔'});
     Promise.all([db.ref(whPath()).update(upd), txRef.set(tx)]).catch(fail);
+    /* 📋 입출고관리 기록에도 (되돌리면 같이 지움) */
+    if(window.WMSInoutSync) WMSInoutSync.mirror(db, WHID, [{txKey:txRef.key, entry:tx, inIds:items.map(function(x){return x.id;})}], '음성에서 입고대기 등록', 'voice', (USER&&USER.email)||'');
   } else {
     var vref=db.ref(whPath()+'/voiceOut').push();
     var o={product:d.product, exp:String(d.exp||''), qty:+d.qty||0, total:d.pallets, left:d.pallets, createdAt:Date.now(), by:(USER&&USER.email)||''};
@@ -916,6 +919,11 @@ function actRegister(){
     U.ACTIVE.out=vref.key;
     U.UNDO.push({t:'oreg', voId:vref.key, label:'출고대기 등록 · '+d.product+' '+d.pallets+'팔'});
     vref.set(o).catch(fail);
+    /* 📋 입출고관리 기록에도 — 출고대기로 내보낸 팔은 이 기록 하나로 센다 (되돌리면 같이 지움) */
+    var rn=Date.now(), me=(USER&&USER.email)||'';
+    db.ref('inoutRecs/'+WHID+'/vo_'+vref.key).set({bid:'vo_'+vref.key, type:'out', date:todayStr(), vehicle:'', product:d.product, exp:String(d.exp||''),
+      pallets:String(+d.pallets||0), per:String(+d.qty||''), qty:String((+d.qty||0)*(+d.pallets||0)||''), qtyManual:false, ptype:'', slipReq:false,
+      note:'음성에서 출고대기 등록', status:'reg', src:'voice', createdAt:rn, seq:rn, by:me, regAt:rn, regBy:me, voId:vref.key}).catch(function(e){ console.warn('inoutRecs',e); });
   }
   saveU();
   var nm=type==='in'?'입고대기':'출고대기';
@@ -968,6 +976,7 @@ function actOutNow(){
   var g=activeGroup('out');
   if(g && g.product!==slot.name) g=null;   /* 출고대기와 다르면 그 칸 기준으로 처리 */
   var tx={id:uid(), type:'out', date:todayStr(), name:slot.name, exp:String(slot.exp||''), pallets:1, qty:+slot.qty||0};
+  if(g) tx.voId=g.id;   /* 출고대기 건 — 입출고관리 대조에서 그 등록 기록으로 센다 */
   var txRef=db.ref('txLogs/'+WHID).push();
   var upd={}; upd['cells/'+key+'/slots/'+sk]=null;
   var po=WH.pendOut, poArr=Array.isArray(po)?po:(po?Object.keys(po).map(function(k){return po[k];}):[]);
@@ -982,6 +991,8 @@ function actOutNow(){
   var ps=[db.ref(whPath()).update(upd), txRef.set(tx)];
   if(g) ps.push(db.ref(whPath()+'/voiceOut/'+g.id+'/left').transaction(function(x){ return Math.max(0,(+x||0)-1); }));
   Promise.all(ps).catch(fail);
+  /* 📋 출고대기에 안 걸린 즉시출고는 입출고관리 기록에도 (출고대기 건은 그 등록 기록이 이미 셈) */
+  if(!g&&window.WMSInoutSync) WMSInoutSync.mirror(db, WHID, [{txKey:txRef.key, entry:tx}], '음성에서 즉시출고', 'voice', (USER&&USER.email)||'');
   var qn=+slot.qty||0;
   addLog('[즉시출고] '+lc.label+' · '+slot.name+' · '+V.fmtExp(slot.exp)+' · '+qn+'개');
   wizOk(lc.label+' 즉시출고 완료 · '+slot.name+' · '+V.fmtExp(slot.exp)+' · 1팔 '+qn+'개',
@@ -1013,7 +1024,7 @@ function doUndo(){
     if(cur2){ ok=false; msg='그 칸에 이미 다른 물건이 있어서 되돌릴 수 없어요'; }
     else { var up2={}; up2['cells/'+u.key+'/slots/'+u.sk]=u.item; setSlotLocal(u.key,u.sk,u.item);
       if(u.po&&u.po.length){ var pc=WH.pendOut, pa=(Array.isArray(pc)?pc:(pc?Object.keys(pc).map(function(k){return pc[k];}):[])).filter(Boolean).concat(u.po); up2.pendOut=pa; WH.pendOut=pa; }
-      var ps=[db.ref(whPath()).update(up2)]; if(u.txKey) ps.push(db.ref('txLogs/'+WHID+'/'+u.txKey).remove());
+      var ps=[db.ref(whPath()).update(up2)]; if(u.txKey){ ps.push(db.ref('txLogs/'+WHID+'/'+u.txKey).remove()); ps.push(db.ref('inoutRecs/'+WHID+'/u_'+u.txKey).remove()); }
       if(u.voId){ ps.push(db.ref(whPath()+'/voiceOut/'+u.voId).transaction(function(o){ if(!o) return o; o.left=Math.min(+o.total||0,(+o.left||0)+1); return o; }));
         if(WH.voiceOut&&WH.voiceOut[u.voId]) WH.voiceOut[u.voId].left=Math.min(+WH.voiceOut[u.voId].total||0,(+WH.voiceOut[u.voId].left||0)+1); }
       Promise.all(ps).catch(fail); }
@@ -1022,11 +1033,12 @@ function doUndo(){
     var before=inQArr(), nq2=before.filter(function(x){ return !ids[x.id]; }), removed=before.length-nq2.length;
     if(!removed){ ok=false; msg='이미 모두 적치돼서 되돌릴 수 없어요'; }
     else { WH.inQ=nq2; var ps2=[db.ref(whPath()+'/inQ').set(nq2.length?nq2:null)];
-      if(removed===u.ids.length&&u.txKey) ps2.push(db.ref('txLogs/'+WHID+'/'+u.txKey).remove());
+      if(removed===u.ids.length&&u.txKey){ ps2.push(db.ref('txLogs/'+WHID+'/'+u.txKey).remove()); ps2.push(db.ref('inoutRecs/'+WHID+'/u_'+u.txKey).remove()); }
       else msg='적치된 '+(u.ids.length-removed)+'팔은 그대로 두고 남은 '+removed+'팔만 지웠어요';
       Promise.all(ps2).catch(fail); }
   } else if(u.t==='oreg'){
     db.ref(whPath()+'/voiceOut/'+u.voId).remove().catch(fail); if(WH.voiceOut) delete WH.voiceOut[u.voId];
+    db.ref('inoutRecs/'+WHID+'/vo_'+u.voId).remove().catch(function(){});
   } else if(u.t==='plan'){
     /* 예정 등록 되돌리기 — 아직 적치·출고되지 않은 것만 거둬들이고 예정 건을 미등록으로 되돌린다 */
     if(u.type==='in'){

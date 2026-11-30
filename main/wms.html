@@ -20,6 +20,7 @@
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-storage.js"></script>
 <script src="/wms_vendor_projection.js"></script>
 <script src="/wms_slip.js"></script>
+<script src="/wms_inout_sync.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <style>
@@ -120,7 +121,9 @@ function dbSaveOne(wh){
 }
 // txLog 단건 push (warehouses 경로와 분리)
 function dbSaveTxEntry(whId,entry){
-  fbDb.ref('txLogs/'+whId).push(entry).catch(function(e){console.warn('dbSaveTxEntry',e);});
+  var ref=fbDb.ref('txLogs/'+whId).push();
+  ref.set(entry).catch(function(e){console.warn('dbSaveTxEntry',e);});
+  return ref.key;
 }
 // txLog 최근 500건 1회 조회 (실시간 구독 없음)
 function dbLoadTxLog(whId,cb){
@@ -837,6 +840,17 @@ function LinkCtl(p){
 function WHView(p){
   var wh=p.wh,onUpdate=p.onUpdate,onBack=p.onBack,onLogout=p.onLogout,isAdmin=p.isAdmin,fbUser=p.fbUser;
   var pendOut=wh.pendOut||[];
+  /* 📋 입출고관리 기록 동기화 — 유닛에서 바로 한 입고·출고도 입출고 일지(txLogs)와 함께 입출고관리 기록에 쌓는다 (wms_inout_sync.js)
+     출고는 출고대기(voiceOut, 입출고관리·음성 예정 출고)에 같은 상품이 남아 있으면 새 기록 대신 그 남은 팔을 줄인다 → 반환값 dec 를 voiceOutDec 로 반영 */
+  function syncBy(){return (fbUser&&fbUser.email)||'';}
+  function logIn(entry,inIds,how){var k=dbSaveTxEntry(wh.id,entry);if(window.WMSInoutSync)WMSInoutSync.mirror(fbDb,wh.id,[{txKey:k,entry:entry,inIds:inIds||[]}],how,'unit',syncBy());}
+  function logOut(entries,how){
+    var S=window.WMSInoutSync,vo=JSON.parse(JSON.stringify(wh.voiceOut||{})),dec={},mir=[];
+    entries.forEach(function(e){var vid=S?S.matchVoiceOut(vo,e.name,e.exp):null;if(vid){vo[vid].left=(+vo[vid].left||0)-1;dec[vid]=(dec[vid]||0)+1;e.voId=vid;}var k=dbSaveTxEntry(wh.id,e);if(!vid)mir.push({txKey:k,entry:e});});
+    if(mir.length&&S)S.mirror(fbDb,wh.id,mir,how,'unit',syncBy());
+    return dec;
+  }
+  function voiceOutDec(w,dec,o){if(!dec||!Object.keys(dec).length)return o;var vo=Object.assign({},w.voiceOut||{});Object.keys(dec).forEach(function(k){if(vo[k])vo[k]=Object.assign({},vo[k],{left:Math.max(0,(+vo[k].left||0)-dec[k])});});o.voiceOut=vo;return o;}
   /* 그룹 통일 색 불러오기 — 이 창고 색이 그룹 색과 다르면 그룹 색으로 맞춘다 (나중에 그룹에 들어온 창고도 같은 색) */
   useEffect(function(){
     var g=p.gid||localStorage.getItem('wms_adminGroupId')||'';
@@ -1125,7 +1139,7 @@ function WHView(p){
     setOutQ(function(q){return q.map(function(it){return mapKey[it.cKey]?Object.assign({},it,{cKey:mapKey[it.cKey]}):it;});});
     setBlock(null);
   }
-  function submitIn(){var nm2=inForm.name.trim();if(!nm2)return;var n=Math.max(1,+inForm.pallets||1),clr=pickClr(wh,nm2);var lot=useLot?lotOf(inForm.lot):'';var items=Array.from({length:n},function(){var it={id:uid(),name:nm2,qty:+inForm.qty||1,exp:inForm.exp.trim()};if(lot)it.lot=lot;return it;});var txEntry={id:uid(),type:'in',date:todayStr(),name:nm2,exp:inForm.exp.trim(),pallets:n,qty:(+inForm.qty||1)*n};if(lot)txEntry.lot=lot;dbSaveTxEntry(wh.id,txEntry);_setTxLog(function(prev){return prev.concat([txEntry]);});withUndo(function(w){return Object.assign({},w,{inQ:w.inQ.concat(items),pColors:setClrMap(w.pColors,nm2,clr),txLog:(w.txLog||[]).concat([txEntry])});});fillCursor.current=null;setShowIn(false);setInForm({name:'',pallets:'1',qty:'1',exp:'',lot:''});setTab('ops');}
+  function submitIn(){var nm2=inForm.name.trim();if(!nm2)return;var n=Math.max(1,+inForm.pallets||1),clr=pickClr(wh,nm2);var lot=useLot?lotOf(inForm.lot):'';var items=Array.from({length:n},function(){var it={id:uid(),name:nm2,qty:+inForm.qty||1,exp:inForm.exp.trim()};if(lot)it.lot=lot;return it;});var txEntry={id:uid(),type:'in',date:todayStr(),name:nm2,exp:inForm.exp.trim(),pallets:n,qty:(+inForm.qty||1)*n};if(lot)txEntry.lot=lot;logIn(txEntry,items.map(function(x){return x.id;}),'유닛에서 즉시입고');_setTxLog(function(prev){return prev.concat([txEntry]);});withUndo(function(w){return Object.assign({},w,{inQ:w.inQ.concat(items),pColors:setClrMap(w.pColors,nm2,clr),txLog:(w.txLog||[]).concat([txEntry])});});fillCursor.current=null;setShowIn(false);setInForm({name:'',pallets:'1',qty:'1',exp:'',lot:''});setTab('ops');}
   function clickSlot(cKey,sKey){if(locked||didDrag.current)return;if(block){handleBlockClick(cKey);return;}if(pendSet.has(cKey+'||'+sKey))return;var cell=wh.cells[cKey];if(!cell||!cell.type||cell.type==='unused')return;if(!cell.slots)return;var slot=cell.slots[sKey]||null;if(outSelMode){if(!slot)return;var meta=outMeta;onUpdate(function(w){var ni={qid:uid(),date:meta.date,loc:meta.loc,cKey:cKey,sKey:sKey,slot:Object.assign({},slot)};return Object.assign({},w,{pendOut:(w.pendOut||[]).concat([ni])});});return;}if(immMode){if(!slot)return;setOutQ(function(q){return q.concat([{qid:uid(),cKey:cKey,sKey:sKey,slot:Object.assign({},slot)}]);});withUndo(function(w){w.cells[cKey].slots[sKey]=null;return w;});return;}if(moveFrom){if(moveFrom.cKey===cKey&&moveFrom.sKey===sKey){setMoveFrom(null);return;}if(!slot){withUndo(function(w){var src=w.cells[moveFrom.cKey]&&w.cells[moveFrom.cKey].slots;if(!src||!src[moveFrom.sKey])return w;w.cells[cKey].slots[sKey]=src[moveFrom.sKey];src[moveFrom.sKey]=null;return w;});}setMoveFrom(null);return;}if(slot&&selSlots.length===0){setMoveFrom({cKey:cKey,sKey:sKey,slot:slot});return;}if(!slot&&(cell.type==='rack'||cell.type==='shelf')){var idx=selSlots.findIndex(function(s){return s.cKey===cKey&&s.sKey===sKey;});if(idx>=0)setSelSlots(function(s){return s.filter(function(_,i){return i!==idx;});});else{if(selSlots.length===0)fillCursor.current=null;setSelSlots(function(s){return s.concat([{cKey:cKey,sKey:sKey}]);});}}}
   /* 그리드 순서(행→열, 셀 내부 서브슬롯)에서 anchor 다음의 첫 빈 슬롯. anchor=null이면 처음부터 */
   function findNextEmpty(cells,rows,cols,anchor){
@@ -1178,9 +1192,9 @@ function WHView(p){
   /* ★ 말풍선 즉시출고 — 출고대기 없이 바로 출고: 출고일지(txLogs) 기록 + 슬롯 비움 + 되돌리기 스냅샷 (confirmPend 와 동일 방식). 출고대기 걸린 슬롯이면 대기도 함께 제거 */
   function instantOut(cKey,sKey){var cell=wh.cells[cKey],slot=cell&&cell.slots&&cell.slots[sKey];if(!slot)return;
     var txEntry={id:uid(),type:'out',date:todayStr(),name:slot.name,exp:slot.exp||'',pallets:1,qty:slot.qty||0};
-    dbSaveTxEntry(wh.id,txEntry);_setTxLog(function(prev){return prev.concat([txEntry]);});
+    var dec=logOut([txEntry],'유닛에서 즉시출고');_setTxLog(function(prev){return prev.concat([txEntry]);});
     onUpdate(function(w){var c2=w.cells[cKey];if(!c2||!c2.slots||!c2.slots[sKey])return w;var snap={cells:deep(w.cells),inQ:w.inQ.slice()};var nc=deep(w.cells);nc[cKey].slots[sKey]=null;
-      return Object.assign({},w,{cells:nc,pendOut:(w.pendOut||[]).filter(function(x){return !(x.cKey===cKey&&x.sKey===sKey);}),txLog:(w.txLog||[]).concat([txEntry]),undoStack:(w.undoStack||[]).slice(-29).concat([snap])});});}
+      return voiceOutDec(w,dec,Object.assign({},w,{cells:nc,pendOut:(w.pendOut||[]).filter(function(x){return !(x.cKey===cKey&&x.sKey===sKey);}),txLog:(w.txLog||[]).concat([txEntry]),undoStack:(w.undoStack||[]).slice(-29).concat([snap])}));});}
   /* ★ 열 라벨 인쇄 — 표지(A) 1장 + 그 열의 랙·보관 칸만 A-1, A-2 … (빈공간·미사용 제외) */
   function printColLabels(c){
     var L=colAlphaG(c),nums=[];
@@ -1203,7 +1217,7 @@ function WHView(p){
     var items=Array.from({length:n},function(){var it={id:uid(),name:nm2,qty:qEach,exp:exp};if(lot)it.lot=lot;return it;});
     var clr=pickClr(wh,nm2);
     var txEntry={id:uid(),type:'in',date:todayStr(),name:nm2,exp:exp,pallets:n,qty:qEach*n};if(lot)txEntry.lot=lot;
-    dbSaveTxEntry(wh.id,txEntry);_setTxLog(function(prev){return prev.concat([txEntry]);});
+    logIn(txEntry,items.map(function(x){return x.id;}),'유닛에서 즉시입고 (슬롯 복사)');_setTxLog(function(prev){return prev.concat([txEntry]);});
     withUndo(function(w){return Object.assign({},w,{inQ:w.inQ.concat(items),pColors:setClrMap(w.pColors,nm2,clr),txLog:(w.txLog||[]).concat([txEntry])});});
     fillCursor.current=null;setEditInfo(null);setTab('ops');
   }
@@ -1245,13 +1259,13 @@ function WHView(p){
     if(hlProd===oldName)setHlProd(newName);
     setProdEdit(null);
   }
-  function confirmPend(qid){var pend=wh.pendOut||[];var item=pend.find(function(x){return x.qid===qid;});if(!item)return;var txEntry={id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0};dbSaveTxEntry(wh.id,txEntry);_setTxLog(function(prev){return prev.concat([txEntry]);});onUpdate(function(w){var pend2=w.pendOut||[];var item2=pend2.find(function(x){return x.qid===qid;});if(!item2)return w;var snap={cells:deep(w.cells),inQ:w.inQ.slice()};var nc=deep(w.cells);nc[item2.cKey].slots[item2.sKey]=null;return Object.assign({},w,{cells:nc,pendOut:pend2.filter(function(x){return x.qid!==qid;}),txLog:(w.txLog||[]).concat([txEntry]),undoStack:(w.undoStack||[]).slice(-29).concat([snap])});});}
-  function confirmPendAll(qids){var pend=wh.pendOut||[];var qidSet=new Set(qids);var newTx=[];pend.forEach(function(item){if(qidSet.has(item.qid))newTx.push({id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0});});newTx.forEach(function(entry){dbSaveTxEntry(wh.id,entry);});if(newTx.length>0)_setTxLog(function(prev){return prev.concat(newTx);});onUpdate(function(w){var pend2=w.pendOut||[];var snap={cells:deep(w.cells),inQ:w.inQ.slice()};var nc=deep(w.cells);var qidSet2=new Set(qids);var newTx2=[];pend2.forEach(function(item){if(qidSet2.has(item.qid)&&nc[item.cKey]&&nc[item.cKey].slots){nc[item.cKey].slots[item.sKey]=null;newTx2.push({id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0});}});return Object.assign({},w,{cells:nc,pendOut:pend2.filter(function(x){return !qidSet2.has(x.qid);}),txLog:(w.txLog||[]).concat(newTx2),undoStack:(w.undoStack||[]).slice(-29).concat([snap])});});}
+  function confirmPend(qid){var pend=wh.pendOut||[];var item=pend.find(function(x){return x.qid===qid;});if(!item)return;var txEntry={id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0};if(item.slot.lot)txEntry.lot=item.slot.lot;var dec=logOut([txEntry],'유닛에서 출고확정 (출고대기)');_setTxLog(function(prev){return prev.concat([txEntry]);});onUpdate(function(w){var pend2=w.pendOut||[];var item2=pend2.find(function(x){return x.qid===qid;});if(!item2)return w;var snap={cells:deep(w.cells),inQ:w.inQ.slice()};var nc=deep(w.cells);nc[item2.cKey].slots[item2.sKey]=null;return voiceOutDec(w,dec,Object.assign({},w,{cells:nc,pendOut:pend2.filter(function(x){return x.qid!==qid;}),txLog:(w.txLog||[]).concat([txEntry]),undoStack:(w.undoStack||[]).slice(-29).concat([snap])}));});}
+  function confirmPendAll(qids){var pend=wh.pendOut||[];var qidSet=new Set(qids);var newTx=[];pend.forEach(function(item){if(qidSet.has(item.qid)){var te={id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0};if(item.slot.lot)te.lot=item.slot.lot;newTx.push(te);}});var dec=newTx.length?logOut(newTx,'유닛에서 출고확정 (출고대기)'):{};if(newTx.length>0)_setTxLog(function(prev){return prev.concat(newTx);});onUpdate(function(w){var pend2=w.pendOut||[];var snap={cells:deep(w.cells),inQ:w.inQ.slice()};var nc=deep(w.cells);var qidSet2=new Set(qids);var newTx2=[];pend2.forEach(function(item){if(qidSet2.has(item.qid)&&nc[item.cKey]&&nc[item.cKey].slots){nc[item.cKey].slots[item.sKey]=null;newTx2.push({id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0});}});return voiceOutDec(w,dec,Object.assign({},w,{cells:nc,pendOut:pend2.filter(function(x){return !qidSet2.has(x.qid);}),txLog:(w.txLog||[]).concat(newTx2),undoStack:(w.undoStack||[]).slice(-29).concat([snap])}));});}
   function withdrawPend(qid){onUpdate(function(w){return Object.assign({},w,{pendOut:(w.pendOut||[]).filter(function(x){return x.qid!==qid;})});});}
   function withdrawPendAll(qids){onUpdate(function(w){var qidSet=new Set(qids);return Object.assign({},w,{pendOut:(w.pendOut||[]).filter(function(x){return !qidSet.has(x.qid);})});});}
-  function confirmImm(qid){var item=outQ.find(function(x){return x.qid===qid;});if(item){var txEntry={id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0};dbSaveTxEntry(wh.id,txEntry);_setTxLog(function(prev){return prev.concat([txEntry]);});onUpdate(function(w){return Object.assign({},w,{txLog:(w.txLog||[]).concat([txEntry])});});}setOutQ(function(q){return q.filter(function(x){return x.qid!==qid;});});}
+  function confirmImm(qid){var item=outQ.find(function(x){return x.qid===qid;});if(item){var txEntry={id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0};if(item.slot.lot)txEntry.lot=item.slot.lot;var dec=logOut([txEntry],'유닛에서 즉시출고');_setTxLog(function(prev){return prev.concat([txEntry]);});onUpdate(function(w){return voiceOutDec(w,dec,Object.assign({},w,{txLog:(w.txLog||[]).concat([txEntry])}));});}setOutQ(function(q){return q.filter(function(x){return x.qid!==qid;});});}
   function cancelImm(qid){var item=outQ.find(function(x){return x.qid===qid;});if(!item)return;withUndo(function(w){w.cells[item.cKey].slots[item.sKey]=item.slot;return w;});setOutQ(function(q){return q.filter(function(x){return x.qid!==qid;});});}
-  function confirmAllImm(){var newTx=outQ.map(function(item){return{id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0};});if(newTx.length>0){newTx.forEach(function(entry){dbSaveTxEntry(wh.id,entry);});_setTxLog(function(prev){return prev.concat(newTx);});onUpdate(function(w){return Object.assign({},w,{txLog:(w.txLog||[]).concat(newTx)});});}setOutQ([]);setImmMode(false);setShowOutPanel(false);}
+  function confirmAllImm(){var newTx=outQ.map(function(item){var te={id:uid(),type:'out',date:todayStr(),name:item.slot.name,exp:item.slot.exp||'',pallets:1,qty:item.slot.qty||0};if(item.slot.lot)te.lot=item.slot.lot;return te;});if(newTx.length>0){var dec=logOut(newTx,'유닛에서 즉시출고');_setTxLog(function(prev){return prev.concat(newTx);});onUpdate(function(w){return voiceOutDec(w,dec,Object.assign({},w,{txLog:(w.txLog||[]).concat(newTx)}));});}setOutQ([]);setImmMode(false);setShowOutPanel(false);}
   function cancelAllModes(){setSelSlots([]);setMoveFrom(null);setOutSelMode(false);setOutMeta(null);setImmMode(false);setBlock(null);}
   function clearHl(){setHlProd(null);setHlExp(null);}
 
