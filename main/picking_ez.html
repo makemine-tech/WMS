@@ -60,7 +60,7 @@ h1 em{color:var(--g);font-style:normal}
 .up-row .dz{padding:1.8rem 1rem}
 .col-box{border-color:rgba(74,240,168,.45);background:rgba(74,240,168,.05)}
 .col-box .dz-m{color:var(--g)}
-.col-box.busy{opacity:.6;pointer-events:none}
+.col-box.busy{opacity:.6;cursor:progress}
 .bak-top{display:flex;justify-content:flex-end;margin-bottom:.4rem}
 .col-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;margin-top:.6rem;font-size:.78rem}
 .col-tools label{display:flex;align-items:center;gap:.35rem;color:var(--y);font-weight:700;cursor:pointer}
@@ -684,7 +684,8 @@ function loadPdfjs(cb) {
       'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
     pdfjsOk = true; pdfjsQ.forEach(function(f){ f(); }); pdfjsQ = [];
   };
-  s.onerror = function(){ setMsg('m0','er','❌ PDF.js 로딩 실패'); };
+  s.onerror = function(){ pdfjsQ = []; s.remove(); var pw = document.getElementById('pw0'); if (pw) pw.style.display='none';
+    setMsg('m0','er','❌ PDF.js 로딩 실패 — 인터넷 연결을 확인하고 다시 눌러 주세요'); pkAppendCtx = null; pkLoadDone(false); };
   document.head.appendChild(s);
 }
 
@@ -695,6 +696,8 @@ function loadPdfLib(cb) {
   var s = document.createElement('script');
   s.src = 'https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js';
   s.onload = function(){ pdfLibOk = true; pdfLibQ.forEach(function(f){ f(); }); pdfLibQ = []; };
+  s.onerror = function(){ pdfLibQ = []; s.remove(); var pw = document.getElementById('pw0'); if (pw) pw.style.display='none';
+    setMsg('m0','er','❌ PDF 합치기 도구(pdf-lib) 로딩 실패 — 인터넷 연결을 확인하고 다시 눌러 주세요'); pkCollectUnbusy(); };
   document.head.appendChild(s);
 }
 
@@ -794,7 +797,7 @@ function pkMergeFiles(files, done){
     }).then(function(){ return out.save(); }).then(function(bytes){
       pw.style.display='none';
       done(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), bad);
-    }).catch(function(err){ pw.style.display='none'; setMsg('m0','er','❌ PDF 합치기 실패: ' + (err && err.message || err)); });
+    }).catch(function(err){ pw.style.display='none'; setMsg('m0','er','❌ PDF 합치기 실패: ' + (err && err.message || err)); pkCollectUnbusy(); });
   });
 }
 
@@ -819,26 +822,57 @@ function pkCollectRefresh(){
   if (!C.supported()) { document.getElementById('colInfo').textContent = '⚠️ 크롬·엣지(PC)에서만 됩니다'; return; }
   C.getRoot().then(function(h){ document.getElementById('colRoot').textContent = h ? '📁 ' + h.name : '지정 안 됨'; });
 }
+/* 폴더 선택창 — 실패 이유를 남김 (취소 / 클릭 직후가 아니라 막힘 등) */
+var pkPickErr = '';
 function pkCollectPick(){
   var C = window.EZ_COLLECT;
+  pkPickErr = '';
   if (!C.supported()) { alert('자동수집은 PC 의 크롬·엣지에서만 됩니다.'); return Promise.resolve(null); }
-  return C.pickRoot().then(function(h){ pkCollectRefresh(); return h; }, function(){ return null; });
+  return C.pickRoot().then(function(h){ pkCollectRefresh(); return h; }, function(err){
+    pkPickErr = (err && err.name === 'AbortError') ? '' : ((err && (err.name + ': ' + err.message)) || String(err));
+    return null;
+  });
 }
+/* 수집 중 표시 풀기 — 어디서 멈추든 다음 클릭이 다시 되게 */
+function pkCollectUnbusy(){
+  var box = document.getElementById('colBox');
+  if (box) box.classList.remove('busy');
+  pkLoadCb = null;
+  pkCollectRefresh();
+}
+var pkCollectAt = 0;
 function pkCollectRun(){
   var C = window.EZ_COLLECT, box = document.getElementById('colBox');
   if (!C || !C.supported()) { alert('자동수집은 PC 의 크롬·엣지에서만 됩니다.'); return; }
-  if (box.classList.contains('busy')) return;
+  if (box.classList.contains('busy')) {
+    /* 1분 넘게 안 끝나면 멈춘 것으로 보고 풀어 줌 — 전엔 영영 클릭이 안 먹었음 */
+    if (Date.now() - pkCollectAt < 60000) { pkCollectMsg('inf', '<span class="sp"></span>📥 수집 진행 중입니다… 잠시만요'); return; }
+    pkCollectUnbusy();
+  }
+  if (typeof pkOtherGroup === 'function' && pkOtherGroup()
+      && !confirm('⚠️ 지금 「' + pkGid + '」 그룹으로 들어와 있습니다 (창고관리에서 고른 그룹).\n\n수집한 송장이 메인(makechango)이 아니라 이 그룹 작업에 들어가고,\n메인에서 이미 출력한 송장번호도 중복으로 걸러지지 않습니다.\n\n[확인] = 이 그룹으로 그대로 수집\n[취소] = 수집 안 함 (맨 위 「메인 그룹으로 돌아가기」를 누르세요)')) {
+    return pkCollectMsg('warn', '⚠️ 「' + pkGid + '」 그룹 상태라 수집을 멈췄습니다 — 맨 위 「메인 그룹(makechango)으로 돌아가기」를 누른 뒤 다시 수집하세요');
+  }
   var day = C.dayFolder(new Date()), dir, pick;
   var stop = function(cls, html){ box.classList.remove('busy'); if (html) pkCollectMsg(cls, html); pkCollectRefresh(); };
-  box.classList.add('busy');
+  box.classList.add('busy'); pkCollectAt = Date.now();
+  pkCollectMsg('inf', '<span class="sp"></span>📥 가져올 폴더 확인 중...');
   C.getRoot().then(function(h){
     if (h) return h;
-    alert('가져올 폴더를 먼저 지정합니다.\n보통 C:\\ez_PrintAgent\\PdfFile 을 고르세요 (날짜 폴더는 매일 자동으로 찾음).');
+    /* 안내창(alert)을 먼저 띄우면 그걸 읽는 사이 「클릭 직후」 허용 시간이 지나 폴더 선택창이 조용히 막힘 → 바로 선택창 */
+    pkCollectMsg('inf', '📁 가져올 폴더를 고르세요 — 보통 <code>C:\\ez_PrintAgent\\PdfFile</code> (날짜 폴더는 매일 자동으로 찾음)');
     return pkCollectPick();
   }).then(function(h){
-    if (!h) return stop('warn', '⚠️ 폴더를 지정하지 않았습니다');
+    if (!h) {
+      if (pkPickErr) { var cs = document.getElementById('colSet'); if (cs) cs.open = true; }
+      return stop('warn', pkPickErr
+        ? '⚠️ 폴더 선택창이 열리지 않았습니다 (' + pkPickErr + ') — 아래 「⚙ 자동수집 설정」의 <b>📁 폴더 지정</b>을 눌러 폴더를 고른 뒤 다시 수집해 주세요'
+        : '⚠️ 폴더를 지정하지 않았습니다 — 보통 C:\\ez_PrintAgent\\PdfFile 을 고르세요');
+    }
+    pkCollectMsg('inf', '<span class="sp"></span>📥 📁 ' + h.name + ' 접근 확인 중...');
     return C.perm(h).then(function(ok){
-      if (!ok) return stop('warn', '⚠️ 폴더 접근을 허용해야 수집할 수 있습니다');
+      if (!ok) return stop('warn', '⚠️ 📁 ' + h.name + ' 폴더 접근을 허용해야 수집할 수 있습니다 — 다시 눌러 뜨는 창에서 「파일 수정 허용」(또는 「방문할 때마다 허용」)을 눌러 주세요');
+      pkCollectMsg('inf', '<span class="sp"></span>📥 📁 ' + h.name + ' / ' + day + ' 읽는 중...');
       return C.dayDir(h, day).then(function(d){
         if (!d) return stop('warn', '⚠️ 📁 ' + h.name + ' 안에 오늘 폴더(' + day + ')가 아직 없습니다 — 이지어드민에서 송장을 출력하면 생깁니다');
         dir = d;
@@ -846,7 +880,8 @@ function pkCollectRun(){
           pick = C.pickFiles(files, pkNoDupOn() ? {} : C.logFor(C.loadLog(), day), Date.now());
           var skip = (pick.dup.length ? ' · 이미 수집한 파일 ' + pick.dup.length + '개 건너뜀' : '')
                    + (pick.busy.length ? ' · 방금 만들어지는 중인 파일 ' + pick.busy.length + '개는 잠시 뒤 다시' : '');
-          if (!pick.take.length) return stop('warn', '⚠️ ' + day + ' 폴더에 새 송장 PDF 가 없습니다' + skip);
+          if (!pick.take.length) return stop('warn', '⚠️ 📁 ' + h.name + ' / ' + day + ' 폴더에 새 송장 PDF 가 없습니다 (PDF ' + (pick.take.length + pick.dup.length + pick.busy.length) + '개 · 다른 파일 ' + pick.other.length + '개)' + skip
+            + (pick.dup.length && !pick.busy.length ? ' <br>💡 같은 파일을 다시 넣어야 하면 「🔁 재등록 — 중복 확인 안 함」을 체크하고 수집하세요' : ''));
           if (invoices.length && !rawBuffer) return stop('er', '❌ 이 PC 에 현재 작업의 PDF 원본이 없어 추가할 수 없습니다 — 원본을 먼저 받은 뒤 다시 수집해 주세요');
           pkMergeFiles(pick.take.map(function(x){ return x.file; }), function(buf, bad){
             if (bad.length) return stop('er', '❌ 열 수 없는 PDF ' + bad.length + '개(' + bad.join(', ') + ') — 출력이 덜 끝났을 수 있어 아무것도 등록하지 않았습니다. 잠시 뒤 다시 수집해 주세요');
@@ -3007,10 +3042,39 @@ function pkHandleAuth(state){
     return;
   }
   pkGid = state.groupId;
+  pkIsAdmin = !!state.isAdmin;
   pkUid = (state.user && (state.user.email || state.user.uid)) || '';
   pkReady = true;
   pkSetStatus('☁ 실시간 연동 중 · ' + pkUid, 'ok');
+  pkShowGroupNotice();
   pkAttach();
+}
+
+/* ── 슈퍼관리자가 창고관리(wms.html)에서 다른 업체 그룹(예: 다슈)으로 들어가 둔 채 오면
+ *    (localStorage wms_adminGroupId) 피킹이지도 그 그룹의 작업·인쇄기록을 씀 → 메인 작업이 안 보이고
+ *    인쇄완료 중복 검사도 다른 그룹 기준이 됨. 맨 위에 크게 알리고 바로 되돌리는 버튼 (star_outorder 와 같은 방식) */
+var pkIsAdmin = false;
+var PK_MAIN_GID = 'makechango';
+function pkOtherGroup(){ return pkReady && pkIsAdmin && pkGid && pkGid !== PK_MAIN_GID; }
+function pkShowGroupNotice(){
+  var old = document.getElementById('pkGroupNotice'); if (old) old.remove();
+  if (!pkOtherGroup()) return;
+  var d = document.createElement('div');
+  d.id = 'pkGroupNotice';
+  d.style.cssText = 'position:sticky;top:0;z-index:9999;background:#7a2e0e;color:#fff;padding:.6rem 1rem;font-size:.9rem;font-weight:700;display:flex;gap:.8rem;align-items:center;flex-wrap:wrap;border-bottom:2px solid #f0c44a';
+  var t = document.createElement('span');
+  t.textContent = '⚠️ 지금 「' + pkGid + '」 그룹으로 작업 중입니다 — 메인 그룹(makechango)의 피킹 작업·인쇄완료 기록은 여기 안 보이고, 수집한 송장도 이 그룹에 저장됩니다.';
+  d.appendChild(t);
+  var b = document.createElement('button');
+  b.style.cssText = 'background:#f0c44a;color:#222;border:0;border-radius:5px;padding:.35rem .8rem;font-weight:800;cursor:pointer';
+  b.textContent = '메인 그룹(makechango)으로 돌아가기';
+  b.onclick = function(){ try { localStorage.setItem('wms_adminGroupId', PK_MAIN_GID); } catch(_){} location.reload(); };
+  d.appendChild(b);
+  var s = document.createElement('span');
+  s.style.cssText = 'font-weight:400;font-size:.78rem;opacity:.85';
+  s.textContent = '(창고관리에서 다른 업체 그룹으로 들어간 상태가 이 페이지에도 이어진 것)';
+  d.appendChild(s);
+  document.body.insertBefore(d, document.body.firstChild);
 }
 
 /* ── 상단 상태 뱃지 ── */
