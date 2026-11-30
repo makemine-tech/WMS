@@ -75,12 +75,17 @@
       return idbDo('readwrite', function(st){ return st.put(h, 'root'); }).then(function(){ return h; });
     });
   };
-  EZC.perm = function(h){
+  /* 결과: true(허용) · false(거절·오류) · 'timeout'(허용 창에 응답이 없음 — 크롬이 창을 안 띄우거나 가려진 경우)
+     onAsk: 허용 창을 띄우기 직전에 불림 (화면에 「위쪽 허용 창을 누르세요」 안내용) */
+  EZC.perm = function(h, onAsk, waitMs){
     var o = { mode: 'readwrite' };
-    return h.queryPermission(o).then(function(p){
+    var ask = h.queryPermission(o).then(function(p){
       if (p === 'granted') return true;
+      if (onAsk) try { onAsk(); } catch(e){}
       return h.requestPermission(o).then(function(p2){ return p2 === 'granted'; });
     }).catch(function(){ return false; });
+    var t = new Promise(function(res){ setTimeout(function(){ res('timeout'); }, waitMs || 20000); });
+    return Promise.race([ask, t]);
   };
   /* 고른 폴더가 날짜 폴더 자체면 그대로, 아니면 그 안의 날짜 폴더 (없으면 null) */
   EZC.dayDir = function(h, day){
@@ -114,7 +119,7 @@
     return EZC.getRoot().then(function(h){
       if (!h) return sum;
       return EZC.perm(h).then(function(ok){
-        if (!ok) { sum.noPerm = true; return sum; }
+        if (ok !== true) { sum.noPerm = true; return sum; }
         return days.reduce(function(p, day){
           return p.then(function(){
             return EZC.dayDir(h, day).then(function(dir){

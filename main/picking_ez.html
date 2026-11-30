@@ -840,6 +840,14 @@ function pkCollectUnbusy(){
   pkLoadCb = null;
   pkCollectRefresh();
 }
+/* 접근 허용이 막혔을 때 — 버튼 클릭(새 클릭)으로 바로 폴더 선택창 → 고르면 허용도 같이 됨 → 이어서 수집 */
+function pkCollectRepick(){
+  pkCollectUnbusy();
+  pkCollectPick().then(function(h){
+    if (h) return pkCollectRun();
+    pkCollectMsg('warn', pkPickErr ? '⚠️ 폴더 선택창이 열리지 않았습니다 (' + pkPickErr + ')' : '⚠️ 폴더를 고르지 않았습니다');
+  });
+}
 var pkCollectAt = 0;
 function pkCollectRun(){
   var C = window.EZ_COLLECT, box = document.getElementById('colBox');
@@ -870,8 +878,12 @@ function pkCollectRun(){
         : '⚠️ 폴더를 지정하지 않았습니다 — 보통 C:\\ez_PrintAgent\\PdfFile 을 고르세요');
     }
     pkCollectMsg('inf', '<span class="sp"></span>📥 📁 ' + h.name + ' 접근 확인 중...');
-    return C.perm(h).then(function(ok){
-      if (!ok) return stop('warn', '⚠️ 📁 ' + h.name + ' 폴더 접근을 허용해야 수집할 수 있습니다 — 다시 눌러 뜨는 창에서 「파일 수정 허용」(또는 「방문할 때마다 허용」)을 눌러 주세요');
+    return C.perm(h, function(){
+      pkCollectMsg('inf', '<span class="sp"></span>🔐 크롬 <b>주소창 아래(위쪽)</b>에 뜬 「📁 ' + h.name + ' 파일 수정 허용」 창에서 <b>허용</b>(또는 「방문할 때마다 허용」)을 눌러 주세요');
+    }).then(function(ok){
+      var again = ' <button class="btn btn-s" onclick="pkCollectRepick()">📁 폴더 다시 지정하고 수집</button>';
+      if (ok === 'timeout') return stop('warn', '⚠️ 📁 ' + h.name + ' 폴더 접근 허용 창에 응답이 없습니다 (20초) — 크롬이 창을 띄우지 못했거나 가려진 것 같습니다.<br>아래 버튼으로 폴더를 다시 고르면 고르는 순간 허용까지 한 번에 됩니다 (보통 C:\\ez_PrintAgent\\PdfFile)' + again);
+      if (!ok) return stop('warn', '⚠️ 📁 ' + h.name + ' 폴더 접근을 허용해야 수집할 수 있습니다 — 다시 눌러 뜨는 창에서 「파일 수정 허용」(또는 「방문할 때마다 허용」)을 눌러 주세요' + again);
       pkCollectMsg('inf', '<span class="sp"></span>📥 📁 ' + h.name + ' / ' + day + ' 읽는 중...');
       return C.dayDir(h, day).then(function(d){
         if (!d) return stop('warn', '⚠️ 📁 ' + h.name + ' 안에 오늘 폴더(' + day + ')가 아직 없습니다 — 이지어드민에서 송장을 출력하면 생깁니다');
