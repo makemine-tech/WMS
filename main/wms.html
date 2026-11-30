@@ -186,7 +186,7 @@ function pad(n){return String(n).padStart(2,'0');}
 function todayStr(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
 function daysAgoStr(n){var d=new Date();d.setDate(d.getDate()-n);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
 function dateKr(s){if(!s)return '';var p=s.split('-'),W=['일','월','화','수','목','금','토'];var dt=new Date(+p[0],+p[1]-1,+p[2]);return p[1]+'.'+p[2]+' ('+W[dt.getDay()]+')';}
-function aggregateTxLog(txLog,dateStr,type){var entries=(txLog||[]).filter(function(t){return t.date===dateStr&&t.type===type;});var m={};entries.forEach(function(e){var key=e.name+'__'+(e.exp||'');if(!m[key])m[key]={name:e.name,exp:e.exp||'',pallets:0,qty:0};m[key].pallets+=e.pallets||1;m[key].qty+=e.qty||0;});return Object.values(m);}
+function aggregateTxLog(txLog,dateStr,type){var entries=(txLog||[]).filter(function(t){return t.date===dateStr&&t.type===type;});var m={};entries.forEach(function(e){var key=e.name+'__'+(e.exp||'')+'__'+(e.lot||'');if(!m[key])m[key]={name:e.name,exp:e.exp||'',lot:e.lot||'',pallets:0,qty:0};m[key].pallets+=e.pallets||1;m[key].qty+=e.qty||0;});return Object.values(m);}
 function fmtExp(s){return s&&s.length===6?'20'+s.slice(0,2)+'.'+s.slice(2,4)+'.'+s.slice(4,6):(s||'');}
 function fmtShort(s){return s&&s.length===6?s.slice(2,4)+'/'+s.slice(4,6):'';}
 function deep(o){try{return JSON.parse(JSON.stringify(o));}catch(e){console.warn('deep() 실패',e);return o;}}
@@ -1191,7 +1191,7 @@ function WHView(p){
   function saveEdit(){var d=Object.assign({},editInfo.data);var l=lotOf(d.lot);if(l)d.lot=l;else delete d.lot;withUndo(function(w){w.cells[editInfo.cKey].slots[editInfo.sKey]=d;return w;});setEditInfo(null);}
   /* ★ 말풍선 즉시출고 — 출고대기 없이 바로 출고: 출고일지(txLogs) 기록 + 슬롯 비움 + 되돌리기 스냅샷 (confirmPend 와 동일 방식). 출고대기 걸린 슬롯이면 대기도 함께 제거 */
   function instantOut(cKey,sKey){var cell=wh.cells[cKey],slot=cell&&cell.slots&&cell.slots[sKey];if(!slot)return;
-    var txEntry={id:uid(),type:'out',date:todayStr(),name:slot.name,exp:slot.exp||'',pallets:1,qty:slot.qty||0};
+    var txEntry={id:uid(),type:'out',date:todayStr(),name:slot.name,exp:slot.exp||'',pallets:1,qty:slot.qty||0};if(slot.lot)txEntry.lot=slot.lot;
     var dec=logOut([txEntry],'유닛에서 즉시출고');_setTxLog(function(prev){return prev.concat([txEntry]);});
     onUpdate(function(w){var c2=w.cells[cKey];if(!c2||!c2.slots||!c2.slots[sKey])return w;var snap={cells:deep(w.cells),inQ:w.inQ.slice()};var nc=deep(w.cells);nc[cKey].slots[sKey]=null;
       return voiceOutDec(w,dec,Object.assign({},w,{cells:nc,pendOut:(w.pendOut||[]).filter(function(x){return !(x.cKey===cKey&&x.sKey===sKey);}),txLog:(w.txLog||[]).concat([txEntry]),undoStack:(w.undoStack||[]).slice(-29).concat([snap])}));});}
@@ -1817,7 +1817,7 @@ function TxDayPanel(p){
         var clr=(wh.pColors&&wh.pColors[r.name])||'#94A3B8';
         return h('div',{key:i,style:{display:'grid',gridTemplateColumns:'1fr 72px 44px 60px',gap:3,padding:'4px 6px',borderRadius:5,marginBottom:2,background:isIn?'rgba(16,185,129,.07)':'rgba(239,68,68,.07)',border:'1px solid '+(isIn?'rgba(16,185,129,.18)':'rgba(239,68,68,.18)')}},
           h('div',{style:{display:'flex',alignItems:'center',gap:4,overflow:'hidden',minWidth:0}},h('div',{style:{width:5,height:5,borderRadius:'50%',background:clr,flexShrink:0}}),h('span',{style:{fontSize:11,fontWeight:600,color:TX,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},r.name)),
-          h('div',{style:{fontSize:10,color:SUB,alignSelf:'center'}},r.exp?fmtExp(r.exp):'—'),
+          h('div',{style:{fontSize:10,color:SUB,alignSelf:'center',minWidth:0}},r.exp?fmtExp(r.exp):'—',r.lot&&h('div',{style:{fontSize:9,color:'#A5B4FC',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'},title:'로트 '+r.lot},'🏷 '+r.lot)),
           h('div',{style:{fontSize:11,fontWeight:700,color:isIn?'#34D399':'#F87171',textAlign:'right',alignSelf:'center'}},(isIn?'+':'-')+r.pallets+'팔'),
           h('div',{style:{fontSize:11,fontWeight:700,color:TX,textAlign:'right',alignSelf:'center'}},r.qty.toLocaleString()+'개'));
       })
