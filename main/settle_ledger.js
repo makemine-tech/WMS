@@ -53,7 +53,9 @@ function lgState(kind, key, ym, depth, name){
   var carry = rec.carry != null && rec.carry !== '' ? +rec.carry : (depth > 24 || kind !== 'v' ? 0 : lgState('v', key, lgPrev(ym), (depth || 0) + 1, name).unpaid);
   var due = (carry || 0) + (amt || 0);
   /* 진행 「3 체크완료」 = 입금 확인 끝 → 입금액을 안 넣었으면 전액 입금 (미수에서 빠짐, 대표님 2026-10-20) — 「2 계산서발행완료」까지는 미수 */
-  var paid = rec.paidAmt != null && rec.paidAmt !== '' ? +rec.paidAmt : (rec.paid || rec.chk ? due : 0);
+  /* 체크완료인데 입금액이 0 으로 저장돼 있으면(맨소래담(체험단) 10월) 0 은 「안 넣음」 → 전액 입금 (대표님 2026-12-01) */
+  var pa = rec.paidAmt != null && rec.paidAmt !== '' ? +rec.paidAmt : null; if (pa === 0 && (rec.chk || rec.paid)) pa = null;
+  var paid = pa != null ? pa : (rec.paid || rec.chk ? due : 0);
   return { rec: rec, amt: amt, src: src, man: man, reread: reread, carry: carry || 0, paid: paid, unpaid: Math.round(due - paid) };
 }
 function lgSet(path, v){ return db.ref('settlement/' + path).set(v === '' || v == null || v === false ? null : v).catch(function(e){ toast('저장 실패: ' + ((e && e.code) || e)); }); }
@@ -147,7 +149,7 @@ function renderLedger(){
       + '<td class="stk" style="min-width:200px;max-width:240px">' + (r.kind === 'x' ? '<input type="text" class="famt" id="lgx_' + esc(r.key) + '" style="width:170px;text-align:left;font-weight:700" placeholder="업체명 입력" value="' + esc(r.I.name || '') + '" onchange="lgSet(\'' + P(r, 'name') + '\', this.value.trim())">' : '<b>' + esc(r.name) + '</b>') + (r.kind === 'v' ? ' <a href="javascript:void 0" class="sm" title="정산서 전달메일 · 세금계산서용 정보" onclick="lgInfo(\'' + esc(r.key) + '\')">⚙' + (I.biz && I.mail ? '' : '<span style="color:#fbbf24">!</span>') + '</a>' : '') + (rec.xlName && rec.xlName !== r.name ? '<div class="sm dim" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">관리표: ' + esc(rec.xlName) + '</div>' : '') + '</td>'
       + '<td><input type="text" class="famt" style="width:80px" value="' + esc(r.group) + '" onchange="lgSet(\'' + (r.kind === 'v' ? 'ledgerInfo/' + r.key + '/group' : P(r, 'group')) + '\', this.value.trim())"></td>'
       + '<td class="n">' + num('carry', rec.carry, s.carry ? won0(s.carry) : '', carryRed) + (carryRed && (rec.carry == null || rec.carry === '') ? '<div class="sm" style="color:#f87171">미수 ' + won0(s.carry) + '</div>' : '') + '</td>'
-      + '<td class="n">' + amtCell + '</td><td class="n">' + num('send', rec.send, '보낼 돈') + '</td><td class="n">' + num('paidAmt', rec.paidAmt, rec.chk && rec.paidAmt == null ? '전액 입금(체크완료)' : rec.paid && rec.paidAmt == null ? '관리표 입금' : '입금액') + '</td>'
+      + '<td class="n">' + amtCell + '</td><td class="n">' + num('send', rec.send, '보낼 돈') + '</td><td class="n">' + num('paidAmt', (rec.chk || rec.paid) && +rec.paidAmt === 0 ? null : rec.paidAmt, rec.chk && !+rec.paidAmt ? '전액 입금(체크완료)' : rec.paid && !+rec.paidAmt ? '관리표 입금' : '입금액') + '</td>'
       + '<td>' + sel + '</td>'
       + '<td class="n"><b style="color:' + (s.unpaid > 0 ? '#f87171' : s.unpaid < 0 ? '#60a5fa' : 'var(--g)') + '">' + (s.unpaid ? won0(s.unpaid) + (s.unpaid < 0 ? ' (초과)' : '') : (s.amt || s.carry ? '완료' : '')) + '</b></td>'
       + '<td>' + dl + '</td><td><input type="text" class="famt" style="width:150px" value="' + esc(rec.memo || '') + '" onchange="lgSet(\'' + P(r, 'memo') + '\', this.value.trim())"></td>'
