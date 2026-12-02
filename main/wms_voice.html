@@ -943,6 +943,8 @@ function actPlace(){
   if(!empty){ var o=lc.lv.slots[0].slot;
     return wizNg(lc.label+'에 이미 '+o.name+' ('+V.fmtExp(o.exp)+') 있음', lc.say+'에는 이미 '+josa(o.name,'이/가')+' 있어요'); }
   var item=g.items[0], key=lc.ci.key, sk=empty.sk;
+  if(item&&item.rec&&!item.inAt) item=Object.assign({},item,{inAt:todayStr()});
+  if(item&&item.cur){ item=Object.assign({},item); delete item.cur; }   /* 예정 파렛트 적치일 — 오늘은 즉시출고 잠금 */
   /* 📷 입출고관리에서 전표촬영 「유」로 등록한 입고 — 전표 사진을 올려야 적치. 올리면 같은 품목 나머지 파렛트도 풀림 */
   if(window.WMSSlip&&WMSSlip.need(item)){
     wizNg('전표사진을 촬영해주세요 — 사진을 등록하면 바로 적치합니다','전표 사진을 촬영해 주세요');
@@ -975,6 +977,8 @@ function actOutNow(){
   var cand=has[0], slot=cand.slot, key=lc.ci.key, sk=cand.sk;
   var g=activeGroup('out');
   if(g && g.product!==slot.name) g=null;   /* 출고대기와 다르면 그 칸 기준으로 처리 */
+  /* 🔒 입출고 예정으로 오늘 들어온 파렛트 — 출고대기 없는 즉시출고 금지 (로트 맞추기용 출고→복사 방지) */
+  if(!g && slot.rec && slot.inAt===todayStr()) return wizNg('🔒 예정으로 오늘 들어온 파렛트는 즉시출고가 안 돼요 — 로트는 창고 화면 「수정」에서 고치세요','오늘 예정으로 들어온 파렛트는 즉시출고가 안 돼요');
   var tx={id:uid(), type:'out', date:todayStr(), name:slot.name, exp:String(slot.exp||''), pallets:1, qty:+slot.qty||0};
   if(slot.lot) tx.lot=String(slot.lot);
   if(g) tx.voId=g.id;   /* 출고대기 건 — 입출고관리 대조에서 그 등록 기록으로 센다 */

@@ -255,7 +255,7 @@ function renderPlans(){
         +'<span class="sp"></span>'
         +'<button class="btn del" data-act="bdel" data-wid="'+b.wid+'" data-bid="'+b.bid+'" title="이 건 삭제">✕ 건 삭제</button>'
       +'</div>'
-      +'<div class="prs"><table class="prt"><thead><tr><th style="width:20%">상품명</th><th style="width:9%">유통기한</th>'+(lotOn(b.wid)?'<th style="width:10%">로트번호</th>':'')+'<th style="width:7%">파렛트수</th><th style="width:7%">파렛트당</th><th style="width:9%">제품수량</th><th style="width:11%">파렛트종류</th><th style="width:7%">전표촬영</th><th>비고</th><th style="width:34px"></th></tr></thead><tbody>';
+      +'<div class="prs"><table class="prt"><thead><tr><th style="width:20%">상품명</th><th style="width:9%">유통기한</th>'+(lotOn(b.wid)?'<th style="width:10%">로트번호</th>':'')+'<th style="width:7%">파렛트수</th><th style="width:7%">파렛트당</th><th style="width:9%">제품수량</th><th style="width:11%">파렛트종류</th><th style="width:7%">전표촬영</th><th>비고</th><th style="width:70px"></th></tr></thead><tbody>';
     b.rows.forEach(function(r){
       var a=' data-wid="'+b.wid+'" data-rid="'+r._id+'"';
       h+='<tr>'
@@ -268,11 +268,12 @@ function renderPlans(){
         +'<td class="w2" data-l="파렛트종류"><select class="pi" data-f="ptype"'+a+'><option value="">선택</option>'+PTYPES.map(function(x){return '<option value="'+esc(x)+'"'+(r.ptype===x?' selected':'')+'>'+esc(x)+'</option>';}).join('')+(r.ptype&&PTYPES.indexOf(r.ptype)<0?'<option value="'+esc(r.ptype)+'" selected>'+esc(r.ptype)+'</option>':'')+'</select></td>'
         +'<td class="w2" data-l="전표촬영"><label class="ck"><input type="checkbox" data-f="slipReq"'+a+(r.slipReq?' checked':'')+'>'+(r.slipReq?'유':'무')+'</label></td>'
         +'<td class="w3" data-l="비고"><input class="pi" value="'+esc(r.note||'')+'" placeholder="비고" data-f="note"'+a+'></td>'
-        +'<td data-l="&nbsp;"><button class="btn del" data-act="rdel"'+a+' title="이 줄 삭제">✕</button></td>'
+        +'<td data-l="&nbsp;" style="white-space:nowrap"><button class="btn" data-act="rcopy"'+a+' title="이 줄 복사 — 같은 상품을 로트별로 나눌 때 (로트·파렛트수만 새로 적기)" style="padding:7px 8px">⬇</button> <button class="btn del" data-act="rdel"'+a+' title="이 줄 삭제">✕</button></td>'
       +'</tr>';
     });
     h+='</tbody></table></div>'
-      +'<div class="pfoot"><button class="btn" data-act="radd" data-wid="'+b.wid+'" data-bid="'+b.bid+'">＋ 품목</button><span class="sp"></span>'
+      +'<div class="pfoot"><button class="btn" data-act="radd" data-wid="'+b.wid+'" data-bid="'+b.bid+'">＋ 품목</button>'
+      +(t==='in'?'<span class="note" style="align-self:center">로트가 여러 개면 ⬇ 로 줄을 복사해 로트별 파렛트수를 나눠 적으세요 — 입고대기에 로트별 칸으로 들어가요</span>':'')+'<span class="sp"></span>'
       +'<button class="btn go '+t+'" data-act="breg" data-wid="'+b.wid+'" data-bid="'+b.bid+'">'+(t==='in'?'입고대기':'출고대기')+'에 등록</button></div>'
     +'</div>';
   });
@@ -970,6 +971,13 @@ document.addEventListener('click',function(e){
   var a=t.getAttribute('data-act'), wid=t.getAttribute('data-wid'), rid=t.getAttribute('data-rid'), bid=t.getAttribute('data-bid');
   if(a==='badd'){if(!SEL)return;newRow(SEL,uid()+Date.now().toString(36),t.getAttribute('data-type')).then(function(){render();}).catch(fail);render();}
   else if(a==='radd'){var rs=bidRows(wid,bid),f=rs[0]||{};newRow(wid,bid,f.type||'in',f.date,f.vehicle,{ptype:f.ptype||'',slipReq:!!f.slipReq}).catch(fail);render();}
+  else if(a==='rcopy'){   /* ⬇ 위 상품 줄 복사 — 같은 상품·유통기한·파렛트당으로 바로 아래 새 줄, 로트·파렛트수만 새로 적음 (로트별로 파렛트 나누기) */
+    var r1=(RECS[wid]||{})[rid];if(!r1)return;
+    var sib=bidRows(wid,r1.bid||rid).map(function(x){return x.seq||0;}).filter(function(s){return s>(r1.seq||0);}).sort(function(x,y){return x-y;});
+    var nseq=sib.length?((r1.seq||0)+sib[0])/2:(r1.seq||0)+1;
+    newRow(wid,r1.bid||rid,r1.type||'in',r1.date,r1.vehicle,{product:r1.product||'',exp:r1.exp||'',per:r1.per||'',ptype:r1.ptype||'',slipReq:!!r1.slipReq,note:r1.note||'',seq:nseq}).catch(fail);render();
+    setTimeout(function(){var ins=document.querySelectorAll('input[data-f="'+(lotOn(wid)?'lot':'pallets')+'"][data-wid="'+wid+'"]');var rs2=bidRows(wid,r1.bid||rid).sort(function(x,y){return (x.seq||0)-(y.seq||0);});var nr=rs2.filter(function(x){return x.seq===nseq;})[0];if(!nr)return;var el=document.querySelector('input[data-f="'+(lotOn(wid)?'lot':'pallets')+'"][data-rid="'+nr._id+'"]');if(el)el.focus();},80);
+  }
   else if(a==='rdel'){var r0=(RECS[wid]||{})[rid];if(r0&&(r0.product||r0.pallets)&&!confirm('이 줄을 지울까요?'))return;delete RECS[wid][rid];db.ref('inoutRecs/'+wid+'/'+rid).remove().catch(fail);render();}
   else if(a==='bdel'){var rs2=bidRows(wid,bid);if(!confirm('이 예정 건('+rs2.length+'줄)을 지울까요?'))return;var u={};rs2.forEach(function(r){u[r._id]=null;delete RECS[wid][r._id];});db.ref('inoutRecs/'+wid).update(u).catch(fail);render();}
   else if(a==='breg'){register(wid,bid);}

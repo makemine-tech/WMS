@@ -184,6 +184,27 @@ function genCode(){var c='ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',r='';for(var i=0
 function dayLabel(){var d=new Date(),W=['일','월','화','수','목','금','토'];return d.getFullYear()+'.'+pad(d.getMonth()+1)+'.'+pad(d.getDate())+' ('+W[d.getDay()]+')';}
 function pad(n){return String(n).padStart(2,'0');}
 function todayStr(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
+/* 🔒 입출고관리 예정(rec)으로 오늘 적치한 파렛트 — 즉시출고·슬롯복사 금지 (로트 맞추려고 출고→복사하면 가짜 입출고가 남음) */
+function freshIn(s){return !!(s&&s.rec&&s.inAt===todayStr());}
+var FRESH_MSG='🔒 입출고 예정으로 오늘 들어온 파렛트는 즉시출고·복사가 안 돼요.\
+\
+· 로트·유통기한이 다르면 → 「수정」에서 그 칸만 고치세요\
+· 잘못 넣은 칸은 → 「수정 → 🗑 기록 없이 삭제」\
+· 실제 출고는 → 출고 예정 → 출고대기로 해 주세요';
+/* 입고대기 → 로트별 묶음 (같은 상품·유통기한·로트 = 한 칸), 파렛트 많은 순 */
+var LOT_PAL=['#F59E0B','#22D3EE','#A78BFA','#F472B6','#34D399','#FB923C','#60A5FA','#E879F9','#FACC15','#F87171'];
+function inQLotGroups(inQ){var m={},order=[];(inQ||[]).forEach(function(it){if(!it)return;var k=(it.name||'')+'__'+(it.exp||'')+'__'+(it.lot||'');if(!m[k]){m[k]={key:k,name:it.name||'',exp:it.exp||'',lot:it.lot||'',items:[]};order.push(k);}m[k].items.push(it);});
+  var gs=order.map(function(k){return m[k];});gs.forEach(function(g,i){g.ord=i;g.cur=g.items.some(function(x){return x.cur;});});
+  /* 적치 중인 로트(cur)가 끝날 때까지 맨 왼쪽, 나머지는 파렛트 많은 순 */
+  gs.sort(function(a,b){return ((b.cur?1:0)-(a.cur?1:0))||(b.items.length-a.items.length)||(a.ord-b.ord);});
+  /* 로트마다 다른 색 — 로트번호로 정해진 색, 겹치면 안 쓰인 다음 색 (같은 로트는 늘 같은 색) */
+  var used={},lc={};gs.map(function(g){return g.lot;}).filter(function(l,i,a){return l&&a.indexOf(l)===i;}).sort().forEach(function(l){var i=lotClr(l),j=LOT_PAL.indexOf(i);for(var t=0;t<LOT_PAL.length&&used[LOT_PAL[(j+t)%LOT_PAL.length]];t++);var c=LOT_PAL[(j+t)%LOT_PAL.length];used[c]=1;lc[l]=c;});
+  gs.forEach(function(g){g.lotClr=g.lot?lc[g.lot]:'#94A3B8';});
+  return gs;}
+function lotClr(l){if(!l)return '#94A3B8';var h=0;for(var i=0;i<l.length;i++)h=(h*31+l.charCodeAt(i))>>>0;return LOT_PAL[h%LOT_PAL.length];}
+function inQKey(it){return (it.name||'')+'__'+(it.exp||'')+'__'+(it.lot||'');}
+/* 적치 후 입고대기 — 방금 적치한 로트의 남은 파렛트에 cur 표시(맨 왼쪽 유지), 다른 로트는 표시 지움 */
+function inQAfterPlace(inQ,item){var k=inQKey(item);return (inQ||[]).filter(function(x){return x&&x.id!==item.id;}).map(function(x){var same=inQKey(x)===k;if(same&&!x.cur)return Object.assign({},x,{cur:1});if(!same&&x.cur){var y=Object.assign({},x);delete y.cur;return y;}return x;});}
 function daysAgoStr(n){var d=new Date();d.setDate(d.getDate()-n);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
 function dateKr(s){if(!s)return '';var p=s.split('-'),W=['일','월','화','수','목','금','토'];var dt=new Date(+p[0],+p[1]-1,+p[2]);return p[1]+'.'+p[2]+' ('+W[dt.getDay()]+')';}
 function aggregateTxLog(txLog,dateStr,type){var entries=(txLog||[]).filter(function(t){return t.date===dateStr&&t.type===type;});var m={};entries.forEach(function(e){var key=e.name+'__'+(e.exp||'')+'__'+(e.lot||'');if(!m[key])m[key]={name:e.name,exp:e.exp||'',lot:e.lot||'',pallets:0,qty:0};m[key].pallets+=e.pallets||1;m[key].qty+=e.qty||0;});return Object.values(m);}
@@ -740,6 +761,8 @@ function UnitPop(p){
         h('div',{style:{fontSize:14,fontWeight:700,color:TX,marginTop:2}},(+s.qty||0).toLocaleString()+'개')),
       /* 우측 버튼: 즉출(한 번 더 눌러 확정) · 수정 */
       h('div',{style:{display:'flex',flexDirection:'column',gap:4,flexShrink:0}},
+        freshIn(s)?h('button',{style:pbtn('rgba(148,163,184,.1)','#64748B','rgba(148,163,184,.3)'),title:'예정으로 오늘 들어온 파렛트 — 즉시출고 안 됨',
+          onClick:function(e){e.stopPropagation();alert(FRESH_MSG);}},'🔒'):
         h('button',{style:isArm?pbtn('#DC2626','#fff','#EF4444'):pbtn('rgba(239,68,68,.15)','#F87171','rgba(239,68,68,.45)'),title:'출고대기 없이 바로 출고',
           onClick:function(e){e.stopPropagation();if(isArm){setArmed(null);if(p.onOut)p.onOut(sk);}else setArmed(sk);}},isArm?'확정':'즉출'),
         !pend&&h('button',{style:pbtn('rgba(96,165,250,.15)','#60A5FA','rgba(96,165,250,.4)'),title:'상품명·수량·유통기한 수정',
@@ -1140,7 +1163,7 @@ function WHView(p){
     setBlock(null);
   }
   function submitIn(){var nm2=inForm.name.trim();if(!nm2)return;var n=Math.max(1,+inForm.pallets||1),clr=pickClr(wh,nm2);var lot=useLot?lotOf(inForm.lot):'';var items=Array.from({length:n},function(){var it={id:uid(),name:nm2,qty:+inForm.qty||1,exp:inForm.exp.trim()};if(lot)it.lot=lot;return it;});var txEntry={id:uid(),type:'in',date:todayStr(),name:nm2,exp:inForm.exp.trim(),pallets:n,qty:(+inForm.qty||1)*n};if(lot)txEntry.lot=lot;logIn(txEntry,items.map(function(x){return x.id;}),'유닛에서 즉시입고');_setTxLog(function(prev){return prev.concat([txEntry]);});withUndo(function(w){return Object.assign({},w,{inQ:w.inQ.concat(items),pColors:setClrMap(w.pColors,nm2,clr),txLog:(w.txLog||[]).concat([txEntry])});});fillCursor.current=null;setShowIn(false);setInForm({name:'',pallets:'1',qty:'1',exp:'',lot:''});setTab('ops');}
-  function clickSlot(cKey,sKey){if(locked||didDrag.current)return;if(block){handleBlockClick(cKey);return;}if(pendSet.has(cKey+'||'+sKey))return;var cell=wh.cells[cKey];if(!cell||!cell.type||cell.type==='unused')return;if(!cell.slots)return;var slot=cell.slots[sKey]||null;if(outSelMode){if(!slot)return;var meta=outMeta;onUpdate(function(w){var ni={qid:uid(),date:meta.date,loc:meta.loc,cKey:cKey,sKey:sKey,slot:Object.assign({},slot)};return Object.assign({},w,{pendOut:(w.pendOut||[]).concat([ni])});});return;}if(immMode){if(!slot)return;setOutQ(function(q){return q.concat([{qid:uid(),cKey:cKey,sKey:sKey,slot:Object.assign({},slot)}]);});withUndo(function(w){w.cells[cKey].slots[sKey]=null;return w;});return;}if(moveFrom){if(moveFrom.cKey===cKey&&moveFrom.sKey===sKey){setMoveFrom(null);return;}if(!slot){withUndo(function(w){var src=w.cells[moveFrom.cKey]&&w.cells[moveFrom.cKey].slots;if(!src||!src[moveFrom.sKey])return w;w.cells[cKey].slots[sKey]=src[moveFrom.sKey];src[moveFrom.sKey]=null;return w;});}setMoveFrom(null);return;}if(slot&&selSlots.length===0){setMoveFrom({cKey:cKey,sKey:sKey,slot:slot});return;}if(!slot&&(cell.type==='rack'||cell.type==='shelf')){var idx=selSlots.findIndex(function(s){return s.cKey===cKey&&s.sKey===sKey;});if(idx>=0)setSelSlots(function(s){return s.filter(function(_,i){return i!==idx;});});else{if(selSlots.length===0)fillCursor.current=null;setSelSlots(function(s){return s.concat([{cKey:cKey,sKey:sKey}]);});}}}
+  function clickSlot(cKey,sKey){if(locked||didDrag.current)return;if(block){handleBlockClick(cKey);return;}if(pendSet.has(cKey+'||'+sKey))return;var cell=wh.cells[cKey];if(!cell||!cell.type||cell.type==='unused')return;if(!cell.slots)return;var slot=cell.slots[sKey]||null;if(outSelMode){if(!slot)return;var meta=outMeta;onUpdate(function(w){var ni={qid:uid(),date:meta.date,loc:meta.loc,cKey:cKey,sKey:sKey,slot:Object.assign({},slot)};return Object.assign({},w,{pendOut:(w.pendOut||[]).concat([ni])});});return;}if(immMode){if(!slot)return;if(freshIn(slot)){alert(FRESH_MSG);return;}setOutQ(function(q){return q.concat([{qid:uid(),cKey:cKey,sKey:sKey,slot:Object.assign({},slot)}]);});withUndo(function(w){w.cells[cKey].slots[sKey]=null;return w;});return;}if(moveFrom){if(moveFrom.cKey===cKey&&moveFrom.sKey===sKey){setMoveFrom(null);return;}if(!slot){withUndo(function(w){var src=w.cells[moveFrom.cKey]&&w.cells[moveFrom.cKey].slots;if(!src||!src[moveFrom.sKey])return w;w.cells[cKey].slots[sKey]=src[moveFrom.sKey];src[moveFrom.sKey]=null;return w;});}setMoveFrom(null);return;}if(slot&&selSlots.length===0){setMoveFrom({cKey:cKey,sKey:sKey,slot:slot});return;}if(!slot&&(cell.type==='rack'||cell.type==='shelf')){var idx=selSlots.findIndex(function(s){return s.cKey===cKey&&s.sKey===sKey;});if(idx>=0)setSelSlots(function(s){return s.filter(function(_,i){return i!==idx;});});else{if(selSlots.length===0)fillCursor.current=null;setSelSlots(function(s){return s.concat([{cKey:cKey,sKey:sKey}]);});}}}
   /* 그리드 순서(행→열, 셀 내부 서브슬롯)에서 anchor 다음의 첫 빈 슬롯. anchor=null이면 처음부터 */
   function findNextEmpty(cells,rows,cols,anchor){
     var passed=!anchor;
@@ -1167,10 +1190,12 @@ function WHView(p){
       });
       return;
     }
+    if(item.rec&&!item.inAt)item=Object.assign({},item,{inAt:todayStr()});   /* 예정 파렛트 적치일 — 오늘은 즉출·복사 잠금 */
+    if(item.cur){item=Object.assign({},item);delete item.cur;}
     if(selSlots.length>0){
       var t=selSlots[0],cc2=wh.cells[t.cKey];
       if(!cc2||!cc2.slots||cc2.slots[t.sKey]){setSelSlots(function(s){return s.slice(1);});return;}
-      withUndo(function(w){w.cells[t.cKey].slots[t.sKey]=item;w.inQ=w.inQ.filter(function(x){return x.id!==item.id;});return w;});
+      withUndo(function(w){w.cells[t.cKey].slots[t.sKey]=item;w.inQ=inQAfterPlace(w.inQ,item);return w;});
       fillCursor.current={cKey:t.cKey,sKey:t.sKey};
       setSelSlots(function(s){return s.slice(1);});
       return;
@@ -1182,7 +1207,7 @@ function WHView(p){
       if(!found)return w;
       placed=found;
       w.cells[found.cKey].slots[found.sKey]=item;
-      w.inQ=w.inQ.filter(function(x){return x.id!==item.id;});
+      w.inQ=inQAfterPlace(w.inQ,item);
       return w;
     });
     if(placed)fillCursor.current=placed;
@@ -1190,7 +1215,7 @@ function WHView(p){
   function dblClick(cKey,sKey){if(locked||didDrag.current||block||pendSet.has(cKey+'||'+sKey))return;var slot=wh.cells[cKey]&&wh.cells[cKey].slots[sKey];if(slot){setCopyN('1');setEditInfo({cKey:cKey,sKey:sKey,data:Object.assign({},slot)});}}
   function saveEdit(){var d=Object.assign({},editInfo.data);var l=lotOf(d.lot);if(l)d.lot=l;else delete d.lot;withUndo(function(w){w.cells[editInfo.cKey].slots[editInfo.sKey]=d;return w;});setEditInfo(null);}
   /* ★ 말풍선 즉시출고 — 출고대기 없이 바로 출고: 출고일지(txLogs) 기록 + 슬롯 비움 + 되돌리기 스냅샷 (confirmPend 와 동일 방식). 출고대기 걸린 슬롯이면 대기도 함께 제거 */
-  function instantOut(cKey,sKey){var cell=wh.cells[cKey],slot=cell&&cell.slots&&cell.slots[sKey];if(!slot)return;
+  function instantOut(cKey,sKey){var cell=wh.cells[cKey],slot=cell&&cell.slots&&cell.slots[sKey];if(!slot)return;if(freshIn(slot)){alert(FRESH_MSG);return;}
     var txEntry={id:uid(),type:'out',date:todayStr(),name:slot.name,exp:slot.exp||'',pallets:1,qty:slot.qty||0};if(slot.lot)txEntry.lot=slot.lot;
     var dec=logOut([txEntry],'유닛에서 즉시출고');_setTxLog(function(prev){return prev.concat([txEntry]);});
     onUpdate(function(w){var c2=w.cells[cKey];if(!c2||!c2.slots||!c2.slots[sKey])return w;var snap={cells:deep(w.cells),inQ:w.inQ.slice()};var nc=deep(w.cells);nc[cKey].slots[sKey]=null;
@@ -1211,6 +1236,7 @@ function WHView(p){
     if(!editInfo)return;
     var d=editInfo.data,nm2=(d.name||'').trim();
     if(!nm2){alert('상품명이 없습니다');return;}
+    if(freshIn(d)){alert(FRESH_MSG);return;}
     var n=Math.max(1,Math.min(999,parseInt(copyN,10)||1));
     var qEach=+d.qty||0,exp=(d.exp||'').trim();
     var lot=lotOf(d.lot);
@@ -1710,7 +1736,17 @@ function WHView(p){
       h('div',{style:{flexShrink:0,overflowY:'scroll',maxHeight:'45dvh',paddingBottom:'env(safe-area-inset-bottom,20px)',WebkitOverflowScrolling:'touch',overscrollBehaviorY:'auto'}},
       wh.inQ.length>0&&h('div',{style:{background:'rgba(10,20,38,.98)',borderTop:'2px solid #3B82F6',padding:10,paddingBottom:8}},
         h('div',{style:{fontSize:11,fontWeight:700,marginBottom:7,color:'#60A5FA',display:'flex',alignItems:'center',gap:8}},'입고대기 '+wh.inQ.length+'건',selSlots.length>0?h('span',{style:{color:'#4ADE80',fontWeight:700}},selSlots.length+'개 선택'):h('span',{style:{color:SUB,fontSize:10}},'빈슬롯탭 > 위치지정'),h('span',{style:{flex:1}}),h('button',{style:S('rgba(239,68,68,.14)','#F87171',{padding:'3px 10px',fontSize:10,border:'1px solid rgba(239,68,68,.3)',flexShrink:0}),onClick:clearInQ},'🗑 남은목록 비우기')),
-        h('div',{style:{display:'flex',flexWrap:'wrap',gap:5}},wh.inQ.map(function(item){var clr=wh.pColors[item.name]||'#94A3B8';return h('button',{key:item.id,style:S(clr+'22',clr,{border:'1px solid '+clr+'55',padding:'4px 10px',fontSize:12}),onClick:function(){assignIn(item);},title:item.slipNeed?'📷 전표 촬영 후 적치':undefined},item.slipNeed?'📷 ':null,item.name,h('span',{style:{marginLeft:4,fontSize:10,color:clr+'bb'}},'수량'+item.qty+(item.exp?' '+fmtShort(item.exp):'')+(item.lot?' · '+item.lot:'')));}))  ),
+        /* 로트별 칸 — 같은 상품·유통기한·로트끼리 세로로 쌓고, 많은 순으로 왼쪽부터. 칸을 누르면 그 로트 첫 파렛트부터 적치 */
+        h('div',{style:{display:'flex',gap:6,overflowX:'auto',alignItems:'flex-start',paddingBottom:2}},inQLotGroups(wh.inQ).map(function(g){var clr=wh.pColors[g.name]||'#94A3B8',lc=g.lotClr,first=g.items[0],MAXV=4;
+          return h('div',{key:g.key,style:{flex:'1 0 130px',maxWidth:220,minWidth:120,display:'flex',flexDirection:'column',gap:4,border:'1px solid '+lc+'66',borderRadius:8,padding:6,background:lc+'10'}},
+            h('div',{style:{display:'flex',alignItems:'center',gap:4}},
+              h('div',{style:{flex:1,minWidth:0,fontSize:15,fontWeight:900,color:lc,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'},title:g.lot?'로트 '+g.lot:'로트 없음'},g.lot?('🏷 '+g.lot):'로트 없음'),
+              h('span',{style:{fontSize:12,fontWeight:800,color:TX,flexShrink:0}},g.items.length+'팔'),
+              h('button',{title:'이 로트를 입고대기에서 빼기 (기록 없이)',style:S('rgba(239,68,68,.12)','#F87171',{padding:'0 5px',fontSize:10,border:'1px solid rgba(239,68,68,.3)',flexShrink:0}),onClick:function(){if(!confirm('🏷 '+(g.lot||'로트 없음')+' · '+g.name+' '+g.items.length+'팔을 입고대기에서 뺄까요?\
+(기록 없이 목록에서만 빠짐 · ↩ 되돌리기 가능)'))return;var ids={};g.items.forEach(function(x){ids[x.id]=1;});withUndo(function(w){return Object.assign({},w,{inQ:w.inQ.filter(function(x){return !ids[x.id];})});});}},'✕')),
+            h('div',{style:{fontSize:10,color:SUB,display:'flex',alignItems:'center',gap:4,minWidth:0}},h('span',{style:{width:7,height:7,borderRadius:'50%',background:clr,flexShrink:0}}),h('span',{style:{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},g.name),h('span',{style:{flexShrink:0}},(g.exp?fmtShort(g.exp):'')+' · '+(+first.qty||0).toLocaleString()+'개')),
+            g.items.slice(0,MAXV).map(function(item,i){return h('button',{key:item.id,style:S(i===0?lc+'33':lc+'14',i===0?lc:lc+'bb',{border:'1px solid '+lc+(i===0?'99':'44'),padding:'5px 6px',fontSize:i===0?13:11,fontWeight:800,textAlign:'left',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}),onClick:function(){assignIn(first);},title:(item.slipNeed?'📷 전표 촬영 후 적치 · ':'')+'누르면 이 로트 파렛트부터 적치'},item.slipNeed?'📷 ':null,i===0?'▶ 적치 ':'',g.lot||g.name);}),
+            g.items.length>MAXV&&h('div',{style:{fontSize:10,color:lc,textAlign:'center',fontWeight:700}},'+ '+(g.items.length-MAXV)+'팔 더'));}))  ),
       renderPendPanel(),renderImmPanel())),
 
     tab==='status'&&h('div',{style:{flex:1,minHeight:0,overflowY:'scroll',WebkitOverflowScrolling:'touch',overscrollBehaviorY:'auto',padding:'14px 14px 28px'},onClick:function(){if(colorPick)setColorPick(null);}},
@@ -1769,10 +1805,15 @@ function WHView(p){
             h('span',{style:{fontSize:12,color:SUB,flexShrink:0}},'복사'),
             h('input',{type:'number',value:copyN,onChange:function(e){setCopyN(e.target.value);},style:{background:BG,border:'1px solid '+BDR,borderRadius:7,padding:'8px 8px',color:TX,fontSize:14,outline:'none',width:60,textAlign:'center',flexShrink:0}}),
             h('span',{style:{fontSize:12,color:SUB,flexShrink:0}},'팔'),
-            h('button',{style:S('rgba(52,211,153,.15)','#34D399',{flex:1,padding:'10px 12px',fontSize:13,border:'1px solid rgba(52,211,153,.35)'}),onClick:copySlot},'📋 입고대기로 복사')),
+            freshIn(editInfo.data)?h('div',{style:{flex:1,fontSize:11,color:'#FCD34D',lineHeight:1.4}},'🔒 예정으로 오늘 들어온 파렛트라 복사 안 됨 — 로트는 위에서 고치세요'):h('button',{style:S('rgba(52,211,153,.15)','#34D399',{flex:1,padding:'10px 12px',fontSize:13,border:'1px solid rgba(52,211,153,.35)'}),onClick:copySlot},'📋 입고대기로 복사')),
           h('div',{style:{display:'flex',gap:8}},
             h('button',{style:S('#3B82F6','#fff',{flex:1,padding:12,fontSize:14}),onClick:saveEdit},'저장'),
-            h('button',{style:S('rgba(239,68,68,.2)','#F87171',{flex:1,padding:12,fontSize:14}),onClick:function(){withUndo(function(w){w.cells[editInfo.cKey].slots[editInfo.sKey]=null;return w;});setEditInfo(null);}},'삭제'))))),
+            h('button',{style:S('rgba(239,68,68,.2)','#F87171',{flex:1,padding:12,fontSize:13}),title:'입출고 기록·유닛 현황에 남기지 않고 칸만 비움 (잘못 넣은 칸 정리용)',onClick:function(){if(!confirm('🗑 기록 없이 삭제\
+\
+이 칸만 비우고 입출고 기록·유닛 현황(일지)에는 아무것도 남기지 않아요.\
+잘못 넣은 칸을 정리할 때만 쓰세요. 실제 출고는 출고대기로 해 주세요.\
+\
+지울까요? (↩ 되돌리기 가능)'))return;withUndo(function(w){w.cells[editInfo.cKey].slots[editInfo.sKey]=null;return w;});setEditInfo(null);}},'🗑 기록 없이 삭제'))))),
 
     /* ★ 현황 상품 일괄수정 모달 */
     prodEdit&&h('div',{style:{position:'fixed',inset:0,background:'rgba(0,0,0,.78)',display:'flex',alignItems:'flex-end',justifyContent:'center',zIndex:220},onClick:function(){setProdEdit(null);}},
