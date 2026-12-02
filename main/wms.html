@@ -453,7 +453,7 @@ function App(){
   var s4=useState([]),whs=s4[0],setWhs=s4[1];
   var s5=useState(null),whId=s5[0],setWhId=s5[1];
   /* 🗄 다른 페이지(입출고관리 「적치랙 가기」)에서 ?wid= 로 오면 그 창고 유닛 화면으로 바로 들어감 · 마지막으로 본 창고 기억 */
-  var urlQ=useRef(null);if(urlQ.current===null){try{var _sp=new URLSearchParams(window.location.search);urlQ.current={wid:_sp.get('wid')||'',gid:_sp.get('gid')||''};if(urlQ.current.wid)history.replaceState(null,'',window.location.pathname);}catch(e){urlQ.current={wid:'',gid:''};}}
+  var urlQ=useRef(null);if(urlQ.current===null){try{var _sp=new URLSearchParams(window.location.search);urlQ.current={wid:_sp.get('wid')||'',gid:_sp.get('gid')||'',list:_sp.get('list')==='1'};if(urlQ.current.wid||urlQ.current.list)history.replaceState(null,'',window.location.pathname);}catch(e){urlQ.current={wid:'',gid:'',list:false};}}
   useEffect(function(){if(whId){try{localStorage.setItem('wms_lastWhId',whId);}catch(e){}}},[whId]);
   var s6=useState(''),groupId2=s6[0],setGroupId2=s6[1];
   var g1=useState(false),showGuide=g1[0],setShowGuide=g1[1];
@@ -475,6 +475,7 @@ function App(){
         if(adminSnap.exists()){
           setIsAdmin(true);dbCleanUndoStack();
           if(urlQ.current&&urlQ.current.wid){localStorage.setItem('wms_adminWhId',urlQ.current.wid);if(urlQ.current.gid)localStorage.setItem('wms_adminGroupId',urlQ.current.gid);}
+          if(urlQ.current&&urlQ.current.list)localStorage.removeItem('wms_adminWhId');   /* ?list=1 — 창고 전체 목록부터 */
           var savedWid=localStorage.getItem('wms_adminWhId');
           var savedGid=localStorage.getItem('wms_adminGroupId');
           try{var bk=localStorage.getItem('wms_bak');if(bk)setWhs(JSON.parse(bk));}catch(e){}
@@ -506,7 +507,8 @@ function App(){
             try{var bk=localStorage.getItem('wms_bak');if(bk)setWhs(JSON.parse(bk));}catch(e){}
             if(wids.length===0){setWhs([]);setAuthSt('ready');}
             else{dbListenGroup(wids,function(arr){setWhs(arr);try{localStorage.setItem('wms_bak',JSON.stringify(arr));}catch(e){}});
-            if(wids.length===1){setWhId(wids[0]);}
+            if(urlQ.current&&urlQ.current.list){}
+            else if(wids.length===1){setWhId(wids[0]);}
             else if(urlQ.current&&urlQ.current.wid&&wids.indexOf(urlQ.current.wid)>=0){setWhId(urlQ.current.wid);}
             setAuthSt('ready');}
           });
