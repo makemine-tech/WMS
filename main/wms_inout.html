@@ -18,6 +18,7 @@ body{background:var(--bg);font-family:system-ui,-apple-system,'Segoe UI','Malgun
 .wrap{max-width:1640px;margin:0 auto;padding:12px;}
 .center{text-align:center;padding:70px 20px;color:var(--sub);font-size:14px;}
 .top{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;}
+.back.rack{background:rgba(59,130,246,.16);color:#93C5FD;border-color:rgba(59,130,246,.45);}
 .back,.lnk{background:rgba(255,255,255,.06);color:var(--sub);border:1px solid var(--bd);border-radius:8px;padding:7px 10px;font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap;}
 .lnk.voice{color:#60A5FA;border-color:rgba(59,130,246,.4);background:rgba(59,130,246,.1);}
 .ttl{font-size:17px;font-weight:800;white-space:nowrap;}
@@ -216,6 +217,7 @@ function render(){
   var sy=window.scrollY;
   var h='';
   h+='<div class="top">'
+    +'<a class="back rack" href="#" data-act="rack" title="입출고관리에서 고른 창고(전체면 마지막으로 본 창고)의 적치랙 유닛 화면으로">🗄 적치랙 가기</a>'
     +'<a class="back" href="/wms.html">← 창고관리</a>'
     +'<div class="ttl">📋 입출고관리</div>'
     +'<select class="whs" data-act="whsel">'
@@ -969,6 +971,9 @@ document.addEventListener('change',function(e){
 document.addEventListener('click',function(e){
   var t=e.target.closest('[data-act]');if(!t||t.tagName==='SELECT')return;
   var a=t.getAttribute('data-act'), wid=t.getAttribute('data-wid'), rid=t.getAttribute('data-rid'), bid=t.getAttribute('data-bid');
+  if(a==='rack'){e.preventDefault();var lw='';try{lw=localStorage.getItem('wms_lastWhId')||'';}catch(_){}
+    var go=SEL||(WHS.some(function(w){return w.id===lw;})?lw:'')||(WHS.length===1?WHS[0].id:'');
+    window.location.href='/wms.html'+(go?'?gid='+encodeURIComponent(GID)+'&wid='+encodeURIComponent(go):'');return;}
   if(a==='badd'){if(!SEL)return;newRow(SEL,uid()+Date.now().toString(36),t.getAttribute('data-type')).then(function(){render();}).catch(fail);render();}
   else if(a==='radd'){var rs=bidRows(wid,bid),f=rs[0]||{};newRow(wid,bid,f.type||'in',f.date,f.vehicle,{ptype:f.ptype||'',slipReq:!!f.slipReq}).catch(fail);render();}
   else if(a==='rcopy'){   /* ⬇ 위 상품 줄 복사 — 같은 상품·유통기한·파렛트당으로 바로 아래 새 줄, 로트·파렛트수만 새로 적음 (로트별로 파렛트 나누기) */
