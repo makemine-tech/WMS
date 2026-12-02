@@ -362,7 +362,7 @@
              파렛트수도 작업비도 없는 출고(홈쇼핑 낱개 등) = 박스 × 300 (기록 누락분, 특이사항으로 알림) */
           var STD = function(r, ri){ var s = String(r[4]) + ' ' + String(r[2]);
             if (/스파클링|24개|24입/.test(s)) return 70;
-            if (/당쉼|오리진/.test(s) && !/스파클링/.test(s)) return 72;
+            if (/당쉼|오리진|검은콩|결명자/.test(s) && !/스파클링/.test(s)) return 72;   /* 네이버 줄은 「검은콩72」「결명자」처럼 짧게 적힘 (2026-12-02) */
             var n = /45개|45입|(^|\D)45(\D|$)/.test(s) ? 54 : /30개|30입|(^|\D)30(\D|$)/.test(s) ? 72 : /15개|15입|(^|\D)15(\D|$)/.test(s) ? 125 : null;
             if (n == null && /서리태|맷돌/.test(s)){ if (!/컬리/.test(String(r[0]))){ var gk2 = String(r[0]).trim() + ' ' + String(r[4]).trim(); GUESS[gk2] = (GUESS[gk2] || 0) + 1; if (ri != null) PEND.push(['E', ri + 1, '크기 표시 없는 「' + String(r[4]).trim() + '」(' + String(r[0]).trim() + ') — 45입(완파렛트 54박스)으로 봄, 다른 크기면 알려 주세요']); } return 54; }   /* 크기 없는 서리태·맷돌 = 45입 (컬리는 기본, 그 밖은 특이사항) */
             return n; };
