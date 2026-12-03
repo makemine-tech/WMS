@@ -6,10 +6,14 @@
      사진은 긴 변 1600px 로 줄여 Storage inout_slip/{창고id}/{기록id}/ 에 올리고 inoutRecs/{창고id}/{기록id}/slips 에 남긴다.
      이미 찍어 둔 사진이 있으면(입출고관리 목록에서 미리 촬영) 바로 [완료] 를 누를 수 있다.
    · 같은 기록(품목 줄)의 다른 파렛트 slipNeed 를 끄는 건 호출한 쪽이 한다(각 페이지 저장 방식이 달라서).
+   · 🔗 로트별로 줄을 나눈 같은 상품(같은 건·같은 상품명)은 전표 하나로 묶는다 — inQ 항목의 slipKey = 묶음 첫 줄 기록id.
+     사진은 그 첫 줄에 남기고, slipNeed 는 같은 묶음(WMSSlip.key 가 같은 것) 전부를 끈다.
    Firebase v8(namespaced) · v10 compat 모두에서 동작 (firebase.storage() 전역 사용)
    ═══════════════════════════════════════════════════════════ */
 (function(){
   function need(item){ return !!(item && item.slipNeed===true && item.rec); }
+  /* 전표 묶음 열쇠 — 로트별로 나눈 같은 상품은 첫 줄 기록id(slipKey), 아니면 그 줄 기록id */
+  function key(item){ return (item && (item.slipKey || item.rec)) || ''; }
 
   function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 
@@ -74,7 +78,7 @@
   /* 「전표사진을 촬영해주세요」 창 — 찍고, 더 찍고, [완료] 면 true / 닫으면 false */
   function ask(o){
     o=o||{};
-    var item=o.item||{}, db=o.db, wid=o.wid, rec=o.rec||item.rec;
+    var item=o.item||{}, db=o.db, wid=o.wid, rec=o.rec||key(item);
     return new Promise(function(resolve){
       var ov=document.createElement('div');
       ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:100000;display:flex;align-items:center;justify-content:center;padding:18px;font-family:system-ui,-apple-system,"Malgun Gothic",sans-serif;';
@@ -128,5 +132,5 @@
     });
   }
 
-  window.WMSSlip={need:need, ask:ask, upload:upload, uploadAll:uploadAll, pickFile:pickFile, pickFiles:pickFiles};
+  window.WMSSlip={need:need, key:key, ask:ask, upload:upload, uploadAll:uploadAll, pickFile:pickFile, pickFiles:pickFiles};
 })();

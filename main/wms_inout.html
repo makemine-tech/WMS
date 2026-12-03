@@ -78,6 +78,20 @@ table.lt{border-collapse:collapse;width:100%;font-size:12px;}
 .slipNo{color:var(--sub);}
 .slipWait{color:var(--amber);font-weight:700;}
 .slipOk{color:var(--green);font-weight:700;cursor:pointer;text-decoration:underline;}
+/* 🔗 로트별 줄 묶음 = 네모 하나 · 전표 칸 하나 */
+.lt tr.gx td{background:rgba(245,158,11,.05);}
+.lt tr.gx td:first-child{border-left:2px solid var(--amber);}
+.lt tr.gx td:last-child{border-right:2px solid var(--amber);}
+.lt tr.gx.gt td{border-top:2px solid var(--amber);}
+.lt tr.gx.gb td{border-bottom:2px solid var(--amber);}
+.lt tr.gx:not(.gt) td{border-top:1px dashed rgba(245,158,11,.3);}
+.lt td.gslip{vertical-align:middle;text-align:center;border-left:1px dashed rgba(245,158,11,.4);border-right:1px dashed rgba(245,158,11,.4);}
+.lt td.gslip{border-bottom:2px solid var(--amber);}
+.gtag{font-size:10px;color:var(--amber);margin-top:3px;white-space:nowrap;}
+.prt tr.gx td{background:rgba(245,158,11,.07);}
+.prt tr.gx td:first-child{box-shadow:inset 3px 0 0 var(--amber);}
+.prt tr.gx.gt td{border-top:2px solid var(--amber);}
+.prt tr.gx.gb td{border-bottom:2px solid var(--amber);}
 .ib{background:none;border:1px solid var(--bd);color:var(--sub);border-radius:6px;padding:3px 6px;font-size:12px;cursor:pointer;}
 .ib:hover{color:var(--tx);}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0F172A;border:1px solid var(--bd);color:var(--tx);padding:10px 16px;border-radius:10px;font-size:13px;z-index:9999;display:none;max-width:92vw;white-space:pre-wrap;box-shadow:0 10px 30px rgba(0,0,0,.5);}
@@ -173,11 +187,28 @@ function statusText(r){
 /* 🏷 로트번호 — 창고관리 설정에서 「로트번호 사용」을 켠 창고만 입력칸 */
 function lotOn(wid){return !!(LIVE[wid]&&LIVE[wid].useLot);}
 function lotCol(list){return (SEL?lotOn(SEL):WHS.some(function(w){return lotOn(w.id);}))||list.some(function(r){return r.lot;});}
-function slipCount(r){return Object.keys(r.slips||{}).length;}
+/* 🔗 전표 묶음 — 같은 건(bid)·같은 구분·같은 상품명 줄은 ⬇ 로트 복사로 나눈 「하나의 제품 입고」라서 전표도 하나.
+   묶음 첫 줄(seq 가장 앞) = 대표 — 새 전표 사진은 대표 줄에 남기고, 보여 줄 땐 묶음 전부의 사진을 합쳐 한 장처럼.
+   입고대기 파렛트(inQ)는 slipKey = 대표 기록id → 한 번 찍으면 묶음 전체 촬영 요구가 풀림 (wms_slip.js WMSSlip.key) */
+function grpKey(r){var p=String(r.product||'').trim();return p?r._wid+'|'+(r.bid||r._id)+'|'+(r.type==='out'?'out':'in')+'|'+p:r._wid+'|#'+r._id;}
+var _GC={};   /* 묶음 색인 캐시 — 창고별, 데이터가 바뀌면 gcReset() */
+function gcReset(){_GC={};}
+function grpRows(r){
+  if(!r._wid)return [r];
+  var wid=r._wid, ix=_GC[wid];
+  if(!ix){ix=_GC[wid]={};recsOf(wid).forEach(function(x){var k=grpKey(x)+'|'+(x.status==='reg'?1:0);(ix[k]=ix[k]||[]).push(x);});
+    Object.keys(ix).forEach(function(k){ix[k].sort(function(a,b){return (a.seq||0)-(b.seq||0);});});}
+  var m=ix[grpKey(r)+'|'+(r.status==='reg'?1:0)];
+  return m&&m.length?m:[r];
+}
+function grpLead(r){return grpRows(r)[0];}
+function grpSlips(r){var o={};grpRows(r).forEach(function(x){var s=x.slips||{};Object.keys(s).forEach(function(k){if(s[k])o[k]=s[k];});});return o;}
+function grpReq(r){return grpRows(r).some(function(x){return !!x.slipReq;});}
+function slipCount(r){return Object.keys(grpSlips(r)).length;}
 function slipText(r){
   var n=slipCount(r);
   if(n)return '📷 '+n+'장';
-  return r.slipReq?'촬영 필요':'무';
+  return grpReq(r)?'촬영 필요':'무';
 }
 
 /* ── 불러오기 ── */
@@ -191,10 +222,32 @@ function listenAll(){
      ['warehouses/'+w.id+'/useLot',function(v){(LIVE[w.id]=LIVE[w.id]||{}).useLot=!!v;}],
      ['txLogs/'+w.id,function(v){TX[w.id]=v||{};},true]].forEach(function(x){
       var ref=x[2]?db.ref(x[0]).orderByKey().limitToLast(TXLIM):db.ref(x[0]);
-      var cb=ref.on('value',function(s){x[1](s.val());scheduleRender();},function(e){console.warn(x[0],e);});
+      var cb=ref.on('value',function(s){x[1](s.val());gcReset();(_LOADED[w.id]=_LOADED[w.id]||{})[x[0].indexOf('inoutRecs/')===0?'recs':x[0].split('/').pop()]=1;scheduleRender();fixGroupSlips(w.id);},function(e){console.warn(x[0],e);});
       _offs.push(function(){ref.off('value',cb);});
     });
   });
+}
+/* 🔗 이미 입고대기에 올라가 있는 로트별 줄 파렛트 맞추기 (묶음 기능 전에 등록한 것) —
+   slipKey 가 없으면 대표 줄 id 를 넣고, 묶음 어느 줄에든 전표 사진이 있으면 촬영 요구를 끈다. 바뀔 게 있을 때만 저장 */
+var _LOADED={}, _fixing={};
+function fixGroupSlips(wid){
+  var L=_LOADED[wid]||{};if(!L.recs||!L.inQ||_fixing[wid])return;
+  var recs=RECS[wid]||{};
+  function plan(x){
+    if(!x||!x.rec||!recs[x.rec])return null;
+    var r=recs[x.rec];r._id=x.rec;r._wid=wid;
+    var g=grpRows(r);if(g.length<2)return null;
+    var want={slipKey:g[0]._id, need:!!x.slipNeed&&!slipCount(r)};
+    return (x.slipKey!==want.slipKey||!!x.slipNeed!==want.need)?want:null;
+  }
+  if(!inQArr(wid).some(plan))return;
+  _fixing[wid]=true;
+  db.ref('warehouses/'+wid+'/inQ').transaction(function(cur){
+    if(!cur)return cur;
+    var arr=Array.isArray(cur)?cur.filter(Boolean):Object.keys(cur).map(function(k){return cur[k];}).filter(Boolean), ch=false;
+    arr=arr.map(function(x){var p=plan(x);if(!p)return x;ch=true;var y=Object.assign({},x,{slipKey:p.slipKey});if(p.need)y.slipNeed=true;else delete y.slipNeed;return y;});
+    return ch?arr:undefined;
+  }).catch(function(e){console.warn('fixGroupSlips',e);}).then(function(){_fixing[wid]=false;});
 }
 var _rt=null;
 function scheduleRender(){clearTimeout(_rt);_rt=setTimeout(render,60);}
@@ -215,6 +268,7 @@ function render(){
   var ae=document.activeElement;
   if(ae&&app.contains(ae)&&((ae.tagName==='INPUT'&&ae.type!=='checkbox')||ae.tagName==='TEXTAREA')&&ae.closest('.pb')){ _pendingRender=true; return; }
   _pendingRender=false;
+  gcReset();
   var sy=window.scrollY;
   var h='';
   h+='<div class="top">'
@@ -259,9 +313,12 @@ function renderPlans(){
         +'<button class="btn del" data-act="bdel" data-wid="'+b.wid+'" data-bid="'+b.bid+'" title="이 건 삭제">✕ 건 삭제</button>'
       +'</div>'
       +'<div class="prs"><table class="prt"><thead><tr><th style="width:20%">상품명</th><th style="width:9%">유통기한</th>'+(lotOn(b.wid)?'<th style="width:10%">로트번호</th>':'')+'<th style="width:7%">파렛트수</th><th style="width:7%">파렛트당</th><th style="width:9%">제품수량</th><th style="width:11%">파렛트종류</th><th style="width:7%">전표촬영</th><th>비고</th><th style="width:70px"></th></tr></thead><tbody>';
-    b.rows.forEach(function(r){
-      var a=' data-wid="'+b.wid+'" data-rid="'+r._id+'"';
-      h+='<tr>'
+    clusterGroups(b.rows).forEach(function(it){
+      var r=it.r, a=' data-wid="'+b.wid+'" data-rid="'+r._id+'"';
+      var slipCell=(it.size>1&&it.i>0)
+        ?'<span class="note" title="로트별로 나눈 같은 상품 — 전표는 묶음 첫 줄 하나로">🔗 위 전표</span>'
+        :'<label class="ck"><input type="checkbox" data-f="slipReq"'+a+(r.slipReq?' checked':'')+'>'+(r.slipReq?'유':'무')+'</label>'+(it.size>1?'<div class="gtag" style="text-align:center">🔗 '+it.size+'줄 묶음</div>':'');
+      h+='<tr'+(it.size>1?' class="gx'+(it.i===0?' gt':'')+(it.i===it.size-1?' gb':'')+'"':'')+'>'
         +'<td class="w3" data-l="상품명"><input class="pi" list="prodList" value="'+esc(r.product||'')+'" placeholder="상품명" data-f="product"'+a+'></td>'
         +'<td data-l="유통기한"><input class="pi" inputmode="numeric" value="'+esc(r.exp||'')+'" placeholder="YYMMDD" data-f="exp"'+a+'></td>'
         +(lotOn(b.wid)?'<td data-l="로트번호"><input class="pi" value="'+esc(r.lot||'')+'" placeholder="로트" data-f="lot"'+a+'></td>':'')
@@ -269,14 +326,14 @@ function renderPlans(){
         +'<td data-l="파렛트당"><input class="pi" inputmode="numeric" value="'+esc(r.per||'')+'" placeholder="개/팔" data-f="per"'+a+'></td>'
         +'<td data-l="제품수량"><input class="pi" inputmode="numeric" value="'+esc(r.qty||'')+'" placeholder="자동" data-f="qty"'+a+(r.qtyManual?' style="border-color:#F59E0B"':'')+' title="파렛트수×파렛트당 자동 · 직접 고치면 그 값 유지"></td>'
         +'<td class="w2" data-l="파렛트종류"><select class="pi" data-f="ptype"'+a+'><option value="">선택</option>'+PTYPES.map(function(x){return '<option value="'+esc(x)+'"'+(r.ptype===x?' selected':'')+'>'+esc(x)+'</option>';}).join('')+(r.ptype&&PTYPES.indexOf(r.ptype)<0?'<option value="'+esc(r.ptype)+'" selected>'+esc(r.ptype)+'</option>':'')+'</select></td>'
-        +'<td class="w2" data-l="전표촬영"><label class="ck"><input type="checkbox" data-f="slipReq"'+a+(r.slipReq?' checked':'')+'>'+(r.slipReq?'유':'무')+'</label></td>'
+        +'<td class="w2" data-l="전표촬영">'+slipCell+'</td>'
         +'<td class="w3" data-l="비고"><input class="pi" value="'+esc(r.note||'')+'" placeholder="비고" data-f="note"'+a+'></td>'
         +'<td data-l="&nbsp;" style="white-space:nowrap"><button class="btn" data-act="rcopy"'+a+' title="이 줄 복사 — 같은 상품을 로트별로 나눌 때 (로트·파렛트수만 새로 적기)" style="padding:7px 8px">⬇</button> <button class="btn del" data-act="rdel"'+a+' title="이 줄 삭제">✕</button></td>'
       +'</tr>';
     });
     h+='</tbody></table></div>'
       +'<div class="pfoot"><button class="btn" data-act="radd" data-wid="'+b.wid+'" data-bid="'+b.bid+'">＋ 품목</button>'
-      +(t==='in'?'<span class="note" style="align-self:center">로트가 여러 개면 ⬇ 로 줄을 복사해 로트별 파렛트수를 나눠 적으세요 — 입고대기에 로트별 칸으로 들어가요</span>':'')+'<span class="sp"></span>'
+      +(t==='in'?'<span class="note" style="align-self:center">로트가 여러 개면 ⬇ 로 줄을 복사해 로트별 파렛트수를 나눠 적으세요 — 입고대기에 로트별 칸으로 들어가고, 전표는 🔗 묶음 하나로 한 번만 찍어요</span>':'')+'<span class="sp"></span>'
       +'<button class="btn go '+t+'" data-act="breg" data-wid="'+b.wid+'" data-bid="'+b.bid+'">'+(t==='in'?'입고대기':'출고대기')+'에 등록</button></div>'
     +'</div>';
   });
@@ -299,8 +356,18 @@ function filtered(){
 }
 function sumOf(list){
   var s={in:{n:0,p:0,q:0},out:{n:0,p:0,q:0},slipWait:0};
-  list.forEach(function(r){var k=r.type==='out'?'out':'in';s[k].n++;s[k].p+=num(r.pallets);s[k].q+=num(r.qty);if(r.slipReq&&!slipCount(r))s.slipWait++;});
+  var seen={};   /* 전표 촬영 필요는 묶음 하나에 1건 */
+  list.forEach(function(r){var k=r.type==='out'?'out':'in';s[k].n++;s[k].p+=num(r.pallets);s[k].q+=num(r.qty);
+    var gk=grpLead(r)._id;if(!seen[gk]&&grpReq(r)&&!slipCount(r)){seen[gk]=1;s.slipWait++;}});
   return s;
+}
+/* 🔗 목록에서 같은 묶음(로트별 줄)을 붙여 놓기 — 묶음이 처음 나온 자리에 seq 순으로 모아 {r,i,size} */
+function clusterGroups(list){
+  var by={}, order=[];
+  list.forEach(function(r){var k=grpLead(r)._id+'|'+r._wid;if(!by[k]){by[k]=[];order.push(k);}by[k].push(r);});
+  var out=[];
+  order.forEach(function(k){var g=by[k].sort(function(a,b){return (a.seq||0)-(b.seq||0);});g.forEach(function(r,i){out.push({r:r,i:i,size:g.length});});});
+  return out;
 }
 function renderList(){
   var list=filtered(), s=sumOf(list);
@@ -325,10 +392,15 @@ function renderList(){
   if(!list.length){h+='<div class="note">이 기간에 기록이 없어요.</div></div>';return h;}
   var LC=lotCol(list);
   h+='<div class="tw"><table class="lt"><thead><tr><th>날짜</th><th>구분</th>'+(SEL?'':'<th>창고</th>')+'<th>차량</th><th>상품명</th><th>유통기한</th>'+(LC?'<th>로트번호</th>':'')+'<th>파렛트수</th><th>파렛트당</th><th>제품수량</th><th>파렛트종류</th><th>전표촬영</th><th>비고</th><th>상태</th><th></th></tr></thead><tbody>';
-  list.forEach(function(r){
-    var st=statusText(r), n=slipCount(r), a=' data-wid="'+r._wid+'" data-rid="'+r._id+'"';
-    var slipCls=n?'slipOk':(r.slipReq?'slipWait':'slipNo');
-    h+='<tr>'
+  var LG=clusterGroups(list);
+  LG.forEach(function(it){
+    var r=it.r, st=statusText(r), n=slipCount(r), a=' data-wid="'+r._wid+'" data-rid="'+r._id+'"';
+    var slipCls=n?'slipOk':(grpReq(r)?'slipWait':'slipNo');
+    var gc=it.size>1?' class="gx'+(it.i===0?' gt':'')+(it.i===it.size-1?' gb':'')+'"':'';
+    var slipTd=it.size>1
+      ?(it.i===0?'<td rowspan="'+it.size+'" class="gslip"><span class="'+slipCls+'"'+(n?' data-act="slipview"'+a:'')+'>'+esc(slipText(r))+'</span><div class="gtag">🔗 로트 '+it.size+'줄 · 전표 하나</div></td>':'')
+      :'<td><span class="'+slipCls+'"'+(n?' data-act="slipview"'+a:'')+'>'+esc(slipText(r))+'</span></td>';
+    h+='<tr'+gc+'>'
       +'<td>'+esc(r.date||'')+'</td>'
       +'<td><span class="tg '+(r.type==='out'?'out':'in')+'">'+(r.type==='out'?'출고':'입고')+'</span></td>'
       +(SEL?'':'<td>'+esc(whName(r._wid))+'</td>')
@@ -340,11 +412,11 @@ function renderList(){
       +'<td class="n">'+(num(r.per)?num(r.per).toLocaleString():'')+'</td>'
       +'<td class="n">'+(num(r.qty)?num(r.qty).toLocaleString():'')+'</td>'
       +'<td class="wr">'+esc(r.ptype||'')+'</td>'
-      +'<td><span class="'+slipCls+'"'+(n?' data-act="slipview"'+a:'')+'>'+esc(slipText(r))+'</span></td>'
+      +slipTd
       +'<td class="memo">'+esc(r.note||'')+(r.src==='voice'?' <span class="note">(음성)</span>':'')+(r.src==='unit'?' <span class="note">(유닛)</span>':'')+'</td>'
       +'<td class="wr '+st.c+'">'+st.t+'</td>'
       +'<td><button class="ib" data-act="recedit"'+a+' title="수정 (상품명·유통기한·파렛트수·제품수량 등)">✏️</button> '
-        +'<button class="ib" data-act="slipadd"'+a+' title="전표 사진 추가 (여러 장 가능)">📷</button> '
+        +'<button class="ib" data-act="slipadd"'+a+' title="전표 사진 추가 (여러 장 가능)'+(it.size>1?' — 로트 '+it.size+'줄 묶음 전표 하나로':'')+'">📷</button> '
         +(r.status==='reg'&&!r.auto?'<button class="ib" data-act="unreg"'+a+' title="등록 취소 (아직 적치·출고 전일 때)">↩</button> ':'')
         +'<button class="ib" data-act="recdel"'+a+' title="기록 삭제">🗑</button></td>'
     +'</tr>';
@@ -373,6 +445,10 @@ function setField(wid,rid,f,el){
     el.value=v;
   }
   u[f]=v;r[f]=v;
+  if(f==='slipReq'){   /* 🔗 로트별 줄 묶음은 전표 하나 — 촬영 유/무도 묶음 전체에 같이 */
+    var gu={};grpRows(Object.assign(r,{_id:rid,_wid:wid})).forEach(function(x){if(x._id!==rid&&x.status!=='reg'){x.slipReq=v;gu[x._id+'/slipReq']=v;}});
+    if(Object.keys(gu).length)db.ref('inoutRecs/'+wid).update(gu).catch(fail);
+  }
   if(f==='qty'){r.qtyManual=u.qtyManual=v!=='';if(v===''){var a=num(r.pallets)*num(r.per);r.qty=u.qty=a?String(a):'';}}
   if((f==='pallets'||f==='per')&&!r.qtyManual){var q=num(r.pallets)*num(r.per);r.qty=u.qty=q?String(q):'';}
   db.ref('inoutRecs/'+wid+'/'+rid).update(u).catch(fail);
@@ -400,17 +476,20 @@ function register(wid,bid){
   });
   if(bad.length){toast('빠지거나 잘못된 값:\n'+bad.join(', '),5000);return;}
   var tot=rows.reduce(function(a,r){return a+num(r.pallets);},0);
-  if(!confirm((type==='in'?'입고대기':'출고대기')+'에 '+rows.length+'품목 '+tot+'팔을 등록할까요?'+(rows.some(function(r){return r.slipReq;})?'\n\n📷 전표촬영 「유」 품목은 적치할 때 전표 사진을 먼저 찍어야 합니다.':'')))return;
+  gcReset();
+  if(!confirm((type==='in'?'입고대기':'출고대기')+'에 '+rows.length+'품목 '+tot+'팔을 등록할까요?'+(rows.some(function(r){return grpReq(r);})?'\n\n📷 전표촬영 「유」 품목은 적치할 때 전표 사진을 먼저 찍어야 합니다.':'')))return;
   var now=Date.now(), recUpd={}, planRows={}, pid=db.ref('warehouses/'+wid+'/plans').push().key;
   var vehicle=rows[0].vehicle||'';
   if(type==='in'){
     var items=[];
+    gcReset();
     rows.forEach(function(r){
-      var ids=[];
+      var ids=[], g=grpRows(r), sk=g.length>1?g[0]._id:'', needSlip=grpReq(r)&&!slipCount(r);   /* 🔗 로트별 줄 묶음 = 전표 하나 */
       for(var i=0;i<num(r.pallets);i++){
         var it={id:uid(),name:String(r.product).trim(),qty:num(r.per),exp:String(r.exp||''),rec:r._id};
         if(r.lot)it.lot=String(r.lot).trim().slice(0,40);
-        if(r.slipReq&&!slipCount(r))it.slipNeed=true;
+        if(sk)it.slipKey=sk;
+        if(needSlip)it.slipNeed=true;
         items.push(it);ids.push(it.id);
       }
       var txRef=db.ref('txLogs/'+wid).push();
@@ -559,17 +638,19 @@ function saveRec(wid,rid,nv){
       var keepN=Math.max(0,newP-placedIds.length), drop={};
       mine.slice(keepN).forEach(function(x){drop[x.id]=1;});
       removed=Math.max(0,mine.length-keepN);
-      var needSlip=nv.slipReq&&!slipCount(r);
+      var g=grpRows(r), sk=g.length>1?g[0]._id:'';
+      var needSlip=(nv.slipReq||g.some(function(x){return x._id!==rid&&x.slipReq;}))&&!slipCount(r);
       var out=arr.filter(function(x){return !drop[x.id];}).map(function(x){
         if(ids.indexOf(x.id)<0)return x;
         var y=Object.assign({},x,{name:nv.product,exp:nv.exp,qty:per,rec:rid});
         if(lot)y.lot=lot;else delete y.lot;
+        if(sk)y.slipKey=sk;else delete y.slipKey;
         if(needSlip)y.slipNeed=true;else delete y.slipNeed;
         return y;
       });
       added=Math.max(0,keepN-mine.length);
       var fresh=[];
-      for(var i=0;i<added;i++){var it={id:uid(),name:nv.product,qty:per,exp:nv.exp,rec:rid};if(lot)it.lot=lot;if(needSlip)it.slipNeed=true;fresh.push(it);}
+      for(var i=0;i<added;i++){var it={id:uid(),name:nv.product,qty:per,exp:nv.exp,rec:rid};if(lot)it.lot=lot;if(sk)it.slipKey=sk;if(needSlip)it.slipNeed=true;fresh.push(it);}
       newIds=placedIds.concat(mine.slice(0,keepN).map(function(x){return x.id;})).concat(fresh.map(function(x){return x.id;}));
       out=out.concat(fresh);
       return out.length?out:null;
@@ -631,6 +712,14 @@ function delRec(wid,rid){
   if(r.status==='reg'&&!confirm('등록된 기록입니다. 기록만 지울까요?\n(입고대기·출고대기·적치된 재고는 그대로 남습니다)'))return;
   if(r.status!=='reg'&&(r.product||r.pallets)&&!confirm('이 기록을 지울까요?'))return;
   var sl=r.slips||{};
+  gcReset();
+  var heir=grpRows(r).filter(function(x){return x._id!==rid;})[0];
+  if(heir&&Object.keys(sl).length){   /* 🔗 묶음 전표 사진은 남은 줄로 옮겨 둔다 (묶음 다른 로트의 전표이기도 해서) */
+    var mu={};Object.keys(sl).forEach(function(k){mu[heir._id+'/slips/'+k]=sl[k];});mu[heir._id+'/slipDone']=true;mu[rid]=null;
+    delete RECS[wid][rid];
+    db.ref('inoutRecs/'+wid).update(mu).then(function(){toast('지웠어요 (전표 사진은 같은 묶음 줄로 옮김)');}).catch(fail);
+    return;
+  }
   Object.keys(sl).forEach(function(k){if(sl[k]&&sl[k].path)firebase.storage().ref(sl[k].path).delete().catch(function(){});});
   delete RECS[wid][rid];
   db.ref('inoutRecs/'+wid+'/'+rid).remove().then(function(){toast('지웠어요');}).catch(fail);
@@ -638,29 +727,36 @@ function delRec(wid,rid){
 
 /* 📷 목록에서 전표 사진 추가 — 입고대기에 남은 그 품목 파렛트의 촬영 요구도 함께 풀림 */
 /* 전표가 여러 장이어도 됨 — 사진첩에서 여러 장 한꺼번에, 또는 📷 을 다시 눌러 계속 추가 */
+/* 🔗 로트별로 나눈 같은 상품 줄 묶음은 전표 하나 — 사진은 묶음 대표 줄에, 촬영 요구는 묶음 전부 풀림 */
 function slipAdd(wid,rid){
+  var r0=(RECS[wid]||{})[rid];if(!r0)return;
+  gcReset();
+  var g=grpRows(r0), lead=g[0]._id, ids=g.map(function(x){return x._id;});
   WMSSlip.pickFiles(true).then(function(fs){
     if(!fs.length)return;
     toast('사진 올리는 중… (0/'+fs.length+')',60000);
-    WMSSlip.uploadAll(db,wid,rid,fs,by(),function(s,n,tot){toast('사진 올리는 중… ('+n+'/'+tot+')',60000);}).then(function(){
-      return clearSlipNeed(wid,rid);
-    }).then(function(){var r=(RECS[wid]||{})[rid];toast('📷 전표 '+fs.length+'장 등록 (모두 '+(r?slipCount(r):fs.length)+'장)');}).catch(fail);
+    WMSSlip.uploadAll(db,wid,lead,fs,by(),function(s,n,tot){toast('사진 올리는 중… ('+n+'/'+tot+')',60000);}).then(function(){
+      return clearSlipNeed(wid,ids);
+    }).then(function(){gcReset();var r=(RECS[wid]||{})[rid];toast('📷 전표 '+fs.length+'장 등록 (모두 '+(r?slipCount(r):fs.length)+'장)'+(g.length>1?' · 로트 '+g.length+'줄 묶음 전표':''));}).catch(fail);
   });
 }
-function clearSlipNeed(wid,rid){
+function clearSlipNeed(wid,ids){
+  var m={};(Array.isArray(ids)?ids:[ids]).forEach(function(id){m[id]=1;});
   return db.ref('warehouses/'+wid+'/inQ').transaction(function(cur){
     if(!cur)return cur;
     var arr=Array.isArray(cur)?cur:Object.keys(cur).map(function(k){return cur[k];});
     var ch=false;
-    arr=arr.map(function(x){if(x&&x.rec===rid&&x.slipNeed){ch=true;var y=Object.assign({},x);delete y.slipNeed;return y;}return x;});
+    arr=arr.map(function(x){if(x&&x.slipNeed&&(m[x.rec]||m[x.slipKey])){ch=true;var y=Object.assign({},x);delete y.slipNeed;return y;}return x;});
     return ch?arr.filter(Boolean):undefined;
   });
 }
 function slipView(wid,rid){
   var r=(RECS[wid]||{})[rid];if(!r)return;
-  var sl=r.slips||{}, ks=Object.keys(sl).sort(function(a,b){return (sl[a].t||0)-(sl[b].t||0);});
+  gcReset();
+  var g=grpRows(r), sl=grpSlips(r), ks=Object.keys(sl).sort(function(a,b){return (sl[a].t||0)-(sl[b].t||0);});
+  var lots=g.length>1?g.map(function(x){return x.lot||fmtExp(x.exp)||'';}).filter(Boolean):[];
   var ov=document.createElement('div');ov.className='ov';
-  ov.innerHTML='<div class="ovb"><div class="ch"><h2>📷 전표 — '+esc(r.product||'')+'</h2><span class="s">'+esc(r.date||'')+' · '+(r.type==='out'?'출고':'입고')+' · '+esc(r.vehicle||'')+'</span><span class="sp"></span><button class="btn" data-x>닫기</button></div>'
+  ov.innerHTML='<div class="ovb"><div class="ch"><h2>📷 전표 — '+esc(r.product||'')+'</h2><span class="s">'+esc(r.date||'')+' · '+(r.type==='out'?'출고':'입고')+' · '+esc(r.vehicle||'')+(g.length>1?' · 🔗 로트 '+g.length+'줄 묶음'+(lots.length?' ('+esc(lots.join(', '))+')':''):'')+'</span><span class="sp"></span><button class="btn" data-x>닫기</button></div>'
     +ks.map(function(k){var s=sl[k];var d=new Date(s.t||0);return '<a href="'+esc(s.url)+'" target="_blank" rel="noreferrer"><img src="'+esc(s.url)+'" alt="전표"></a><div class="note" style="text-align:center">'+ymd(d)+' '+pad(d.getHours())+':'+pad(d.getMinutes())+' · '+esc(s.by||'')+'</div>';}).join('')
     +'</div>';
   ov.onclick=function(e){if(e.target===ov||e.target.hasAttribute('data-x'))document.body.removeChild(ov);};
@@ -859,7 +955,8 @@ function pdfReport(){
   if(!w){toast('팝업이 막혔어요. 이 사이트 팝업을 허용해 주세요.',4000);return;}
   var now=new Date();
   var LC=lotCol(list);
-  var rows=list.map(function(r,i){var st=statusText(r);return '<tr><td>'+(i+1)+'</td><td>'+esc(r.date||'')+'</td><td>'+(r.type==='out'?'출고':'입고')+'</td>'+(SEL?'':'<td>'+esc(whName(r._wid))+'</td>')+'<td>'+esc(r.vehicle||'')+'</td><td class="l"><b>'+esc(r.product||'')+'</b></td><td>'+esc(fmtExp(r.exp))+'</td>'+(LC?'<td>'+esc(r.lot||'')+'</td>':'')+'<td class="r">'+(num(r.pallets)||'')+'</td><td class="r">'+(num(r.per)?num(r.per).toLocaleString():'')+'</td><td class="r">'+(num(r.qty)?num(r.qty).toLocaleString():'')+'</td><td>'+esc(r.ptype||'')+'</td><td>'+esc(slipText(r))+'</td><td class="l">'+esc(r.note||'')+'</td><td>'+st.t+'</td></tr>';}).join('');
+  gcReset();
+  var rows=clusterGroups(list).map(function(it,i){var r=it.r,st=statusText(r);return '<tr><td>'+(i+1)+'</td><td>'+esc(r.date||'')+'</td><td>'+(r.type==='out'?'출고':'입고')+'</td>'+(SEL?'':'<td>'+esc(whName(r._wid))+'</td>')+'<td>'+esc(r.vehicle||'')+'</td><td class="l"><b>'+esc(r.product||'')+'</b></td><td>'+esc(fmtExp(r.exp))+'</td>'+(LC?'<td>'+esc(r.lot||'')+'</td>':'')+'<td class="r">'+(num(r.pallets)||'')+'</td><td class="r">'+(num(r.per)?num(r.per).toLocaleString():'')+'</td><td class="r">'+(num(r.qty)?num(r.qty).toLocaleString():'')+'</td><td>'+esc(r.ptype||'')+'</td>'+(it.size>1?(it.i===0?'<td rowspan="'+it.size+'">'+esc(slipText(r))+'<br><small>로트 '+it.size+'줄 묶음</small></td>':''):'<td>'+esc(slipText(r))+'</td>')+'<td class="l">'+esc(r.note||'')+'</td><td>'+st.t+'</td></tr>';}).join('');
   var photos=[];
   list.forEach(function(r){var sl=r.slips||{};Object.keys(sl).forEach(function(k){photos.push({r:r,s:sl[k]});});});
   var ph=photos.map(function(p){return '<div class="ph"><img src="'+esc(p.s.url)+'"><div>'+esc(p.r.date||'')+' · '+(p.r.type==='out'?'출고':'입고')+' · '+esc(p.r.product||'')+(p.r.vehicle?' · '+esc(p.r.vehicle):'')+'</div></div>';}).join('');
