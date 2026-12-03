@@ -3,6 +3,8 @@
      작업 엑셀(📂 ⭐ 스타인터내셔널 작업 ROW) = 정산 기준. 작업 하나 = 거래명세표 한 묶음(날짜·줄) + 그 엑셀 내용 시트 하나.
        입고(검수완료 …)     입고검수 = 검수수량 × 100 · 사이즈컬러조사 = 품목(바코드 SKU) 수 × 1,000
        쿠팡출고(MMDD_쿠팡출고) 쿠팡출고 수량 × 450 · 쿠팡출고적재비 파렛트 × 8,000 · 밀크런파렛트 × 3,000 · 바코드 덧방 수량 × 120 (쿠팡출고엔 덧방이 같이)
+                            파일 이름에 「신발끈」 → 신발끈인입작업 수량 × 60 (2026-12-03)
+     작업 시트 이름 = MMDD (같은 날 여러 건이면 MMDD_1·MMDD_2), 노란 칸 = 「MMDD_1번 시트참조_파일제목」 (2026-12-03 — 31자 잘림 없앰)
        재고출고(본사이관 등)  이관출고박스수 = 박스바코드 종류 × 1,000
      날짜: 쿠팡출고·이관 = 파일 이름 MMDD, 입고 = STAR 재고관리에 입고된 날
      파렛트 = 입출고 화물관리 그날 스타 출고(밀크런) 파렛트 — 없으면 파일 이름 「N파렛트」, 둘이 다르면 특이사항
@@ -17,7 +19,7 @@
   var E = window.SETTLE_ENGINES = window.SETTLE_ENGINES || {};
   var YEL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2B3' } };
   var R = function(t){ return { d: '2026-10-05', t: t }; };
-  var P = { in: 100, survey: 1000, out: 450, load: 8000, milk: 3000, relabel: 120, box: 1000, ft20: 200000, ft40: 400000, vinyl: 300, urgent: 100000, urgentN: 4 };
+  var P = { in: 100, survey: 1000, out: 450, load: 8000, milk: 3000, relabel: 120, lace: 60, box: 1000, ft20: 200000, ft40: 400000, vinyl: 300, urgent: 100000, urgentN: 4 };
   function txt(v){ if (v && v.richText) return v.richText.map(function(t){ return t.text; }).join(''); if (v && typeof v === 'object' && 'result' in v) return v.result == null ? '' : String(v.result); if (v && typeof v === 'object' && 'formula' in v) return ''; return v == null ? '' : String(v); }
   function ns(v){ return txt(v).replace(/\s+/g, ''); }
   function fml(c){ var v = c.value; if (v && typeof v === 'object' && v.formula) return v.formula; return null; }
@@ -36,11 +38,16 @@
   };
   var sheetName = function(n){ return String(n).replace(/\.[a-z0-9]+$/i, '').replace(/[\[\]:*?\/\\]/g, '').replace(/^\(검수완료\)/, '').slice(0, 31); };
 
-  /* 파일 이름에서: N파렛트 · N박스 · 비닐포장 N · 긴급 · 택배 */
+  /* 작업 시트 이름 = 날짜 MMDD, 같은 날짜가 2건 이상이면 MMDD_1 · MMDD_2 (대표님 2026-12-03 — 파일 이름 그대로는 엑셀 31자 제한에 잘려 보기 어려움)
+     거래명세표 노란 칸 = 「MMDD_1번 시트참조_파일제목」 — 파일 제목은 잘리지 않게 전부 */
+  var isWorkSheet = function(nm){ return /^\d{4}(_|$)/.test(nm); };   /* 1103 · 1103_1 · 예전 1103_쿠팡출고_… (1130기준_재고 는 아님) */
+  var titleOf = function(w){ return w.noFile ? 'STAR입고_엑셀없음_' + w.qty + '족' : String(w.name).replace(/\.[a-z0-9]+$/i, ''); };
+
+  /* 파일 이름에서: N파렛트 · N박스 · 비닐포장 N · 긴급 · 택배 · 신발끈 */
   function nameInfo(n){
     var s = String(n || ''), g = function(re){ var m = s.match(re); return m ? +m[1].replace(/,/g, '') : null; };
     return { pal: g(/(\d+)\s*파렛트/), box: g(/(\d+)\s*박스/), vinyl: g(/([\d,]+)\s*(?:개|장)?\s*비닐포장/) || (/비닐포장/.test(s) ? g(/비닐포장_?([\d,]+)/) : null),
-      urgent: /긴급/.test(s), parcel: /택배/.test(s) };
+      urgent: /긴급/.test(s), parcel: /택배/.test(s), lace: /신발\s*끈/.test(s) };
   }
 
   /* 작업 → 거래명세표 줄 */
@@ -53,6 +60,7 @@
       add('쿠팡출고 수량', '납품수량', w.qty, P.out);
       if (w.pal) { add('쿠팡출고적재비', '파렛트', w.pal, P.load, { yq: w.palWarn }); add('밀크런파렛트', '파렛트', w.pal, P.milk, { yq: w.palWarn }); }
       add('바코드 덧방', '수량', w.qty, P.relabel);
+      if (w.ni.lace) add('신발끈인입작업', '수량', w.qty, P.lace, { note: '파일 이름 「신발끈」 · 족당 ' + P.lace });
       if (w.ni.vinyl) add('비닐포장', '장', w.ni.vinyl, P.vinyl, { note: '파일 이름 「비닐포장 ' + w.ni.vinyl + '」 · 장당 ' + P.vinyl });
       if (w.ni.urgent) add('긴급작업 인건비', '인', P.urgentN, P.urgent, { yq: true, note: '파일 이름 「긴급」 — 기본 ' + P.urgentN + '인 × 1인 ' + P.urgent.toLocaleString() + ' (인원 다르면 수량 수정)' });
     } else if (w.kind === 'move'){
@@ -164,12 +172,14 @@
         supply += put(r, T, mid && pBox ? { G: pBox, S: pw.map(function(w){ return day(w.date) + '일 ' + w.ni.box + '박스'; }).join(' · ') + ' (택배쉽먼트 = 중)' } : { G: 0 }, false, false, true); lines.push(r); r++; });
       if (pBox) log.push(['자동 적용', '택배쉽먼트 ' + pBox + '박스 → 택배발송(중) — ' + pw.map(function(w){ return '「' + w.name + '」'; }).join(', ') + ' (크기 다르면 그 줄로 옮기기)']);
       put(r++, tBlank, {});
+      /* 시트 이름 = 작업 날짜 MMDD (입고 = STAR 입고일), 같은 날 2건 이상이면 MMDD_1·MMDD_2 (W 는 날짜·입고 먼저 순) */
+      var perDay = {}, seqDay = {}, mdOf = function(w){ return String(w.date || '').slice(5).replace('-', '') || '날짜없음'; };
+      W.forEach(function(w){ var k = mdOf(w); perDay[k] = (perDay[k] || 0) + 1; });
+      W.forEach(function(w){ var k = mdOf(w); seqDay[k] = (seqDay[k] || 0) + 1; w.sheet = perDay[k] > 1 ? k + '_' + seqDay[k] : k; w.title = titleOf(w); });
       W.forEach(function(w){
-        var L = rowsOf(w), md = String(w.date || '').slice(5).replace('-', '');
-        /* 시트 이름 = 파일 이름 (입고는 「입고일MMDD_…」 — 8월 「0811_아디다스입고_…」처럼) */
-        w.sheet = w.noFile ? sheetName(md + '_STAR입고_엑셀없음_' + w.qty + '족') : w.kind === 'in' ? sheetName(md + '_입고검수_' + String(w.name).replace(/^\(검수완료\)\d{6}_/, '')) : sheetName(w.name);
+        var L = rowsOf(w);
         L.forEach(function(x, i){ var v = { A: day(w.date), B: (i === 0 && w.kind === 'move' ? sheetName(w.name).replace(/^\d{4}_/, '') + ' ' : '') + x.name, F: x.spec, G: x.q, H: x.p };
-          if (i === 0) v.S = w.sheet + (x.note ? ' · ' + x.note : ''); else if (x.note) v.S = x.note;
+          if (i === 0) v.S = w.sheet + '번 시트참조_' + w.title + (x.note ? ' · ' + x.note : ''); else if (x.note) v.S = x.note;
           supply += put(r, tWork, v, x.yq, x.yp || x.p == null); r++; });
         put(r++, tBlank, {});
       });
@@ -192,11 +202,13 @@
       for (var z = r1 + foot.length; z <= last + 40; z++){ var zr = st.getRow(z); for (var c3 = 1; c3 <= 22; c3++) zr.getCell(c3).value = null; }
       if (st.pageSetup && st.pageSetup.printArea) st.pageSetup.printArea = String(st.pageSetup.printArea).replace(/(\d+)$/, String(r1 + foot.length - 1));
 
-      /* 4) 작업 내용 시트: 지난달 MMDD_… 시트 지우고 이번 달 작업 엑셀마다 한 시트 */
+      /* 4) 작업 내용 시트: 지난달 MMDD·MMDD_N(예전 MMDD_파일이름) 시트 지우고 이번 달 작업 엑셀마다 한 시트 */
       var keep = [];
-      wb.worksheets.slice().forEach(function(ws){ if (ws !== st && /^\d{4}_/.test(ws.name)) wb.removeWorksheet(ws.id); });
+      wb.worksheets.slice().forEach(function(ws){ if (ws !== st && isWorkSheet(ws.name)) wb.removeWorksheet(ws.id); });
       W.forEach(function(w, i){
-        var nm = w.sheet, n = 2; while (wb.getWorksheet(nm)) nm = w.sheet.slice(0, 28) + '(' + (n++) + ')'; w.sheet = nm;
+        var nm = w.sheet;
+        if (wb.getWorksheet(nm)){ var n = 2; while (wb.getWorksheet(nm)) nm = w.sheet + '(' + (n++) + ')'; log.push(['확인 필요', '작업 시트 이름 「' + w.sheet + '」이 이미 있어 「' + nm + '」으로 — 거래명세표 노란 칸 참조 확인']); }
+        w.sheet = nm;
         var ws = wb.addWorksheet(nm); ws.orderNo = 0.1 + i / 1000; keep.push(nm);
         var aoa;
         if (w.noFile){ aoa = [['박스바코드', '바코드', '품명', '품번', '사이즈', '수량', '메모']];
@@ -238,10 +250,12 @@
   E['스타인터내셔널(쿠팡대행)'] = {
     needs: ['star_row', 'freight'], traceSkip: true,   /* 화물관리는 파렛트·까대기로, 화물 청구서는 용차비 시트로 이미 씀 */
     allAuto: true, items: {}, sheets: {}, verified: {},   /* 거래명세표 줄은 매달 작업마다 달라서 엔진이 통째로 다시 씀 */
-    ownSheets: /^(\d{4}_.*|\d{4}기준_재고|쿠팡 택배쉽먼트)$/,
+    ownSheets: /^(\d{4}(_.*)?|\d{4}기준_재고|쿠팡 택배쉽먼트)$/,
     opt: { checkSheet: false },
     ruleList: [
-      R('작업 엑셀(📂 ⭐ 스타인터내셔널 작업 ROW) = 정산 기준 — 작업 하나 = 거래명세표 한 묶음(날짜·줄) + 그 엑셀 내용 시트 하나 (시트 이름 = 파일 이름)'),
+      R('작업 엑셀(📂 ⭐ 스타인터내셔널 작업 ROW) = 정산 기준 — 작업 하나 = 거래명세표 한 묶음(날짜·줄) + 그 엑셀 내용 시트 하나'),
+      { d: '2026-12-03', t: '작업 시트 이름 = 날짜 MMDD (같은 날 2건 이상이면 MMDD_1·MMDD_2) · 거래명세표 노란 칸 = 「MMDD_1번 시트참조_파일제목」(파일 제목은 잘리지 않게 전부)' },
+      { d: '2026-12-03', t: '파일 이름에 「신발끈」(신발끈삽입 등)이 있는 쿠팡출고 = 신발끈인입작업 수량(납품수량) × 60 추가 (10월 확정본 단가)' },
       R('입고 = 입고검수 검수수량 × 100 + 사이즈컬러조사 품목(바코드 SKU) 수 × 1,000 · 날짜 = STAR 재고관리에 입고된 날'),
       R('쿠팡출고 = 쿠팡출고 수량 × 450 + 쿠팡출고적재비 파렛트 × 8,000 + 밀크런파렛트 × 3,000 + 바코드 덧방 수량 × 120 (쿠팡출고엔 덧방이 같이) · 날짜 = 파일 이름 MMDD'),
       R('파렛트 = 입출고 화물관리 그날 스타 밀크런 출고 — 없으면 파일 이름 「N파렛트」, 다르면 특이사항(노란 칸) · 택배쉽먼트는 파렛트 줄 없음'),
