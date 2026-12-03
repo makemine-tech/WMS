@@ -217,15 +217,22 @@
     return LOADED;
   }
   /* 그날 끝 재고 (바코드별) — 8/31 확정본 재고 시트와 428개 바코드 모두 일치 확인 (2026-10-05) */
+  /* 2026-12-03 대표님: 재고관리 페이지 「마감일자 기준 재고」 다운로드와 똑같이 — 바코드 정리(공백·대소문자), 불량 = 불량 입고(+)·불량 출고(−) 모두,
+     비고 = 그 바코드의 가장 최근 비고(입출고 무관), 품명 등 = 가장 최근 입고 기록, 대체바코드 */
   function stockAt(logs, day){
     var end = Date.parse(day + 'T15:00:00Z'), G = {};   /* KST 그날 24시 */
-    Object.keys(logs || {}).forEach(function(k){ var l = logs[k] || {}; if ((+l.ts || 0) >= end) return;
-      var bc = String(l.barcode == null ? '' : l.barcode).trim(); if (!bc) return; var q = +l.qty || 0, out = l.type === 'out';
-      var g = G[bc] || (G[bc] = { bc: bc, q: 0, def: 0, box: {}, m: null });
-      g.q += out ? -q : q; if (!out) g.def += +l.defQty || 0;
-      var bx = String(l.box || '').trim(); if (bx) g.box[bx] = (g.box[bx] || 0) + (out ? -q : q);
-      if (!out && !g.m && (l.name || l.code)) g.m = l; });
-    return Object.keys(G).map(function(k){ return G[k]; }).filter(function(g){ return g.q > 0 || g.def > 0; });
+    var norm = function(v){ return v == null ? '' : String(v).trim().replace(/\s+/g, '').toUpperCase(); };
+    Object.keys(logs || {}).forEach(function(k){ var l = logs[k] || {}, ts = +l.ts || 0; if (ts >= end) return;
+      var bc = norm(l.barcode); if (!bc) return; var q = +l.qty || 0, out = l.type === 'out';
+      var g = G[bc] || (G[bc] = { bc: String(l.barcode).trim(), q: 0, def: 0, box: {}, boxAll: {}, m: null, mTs: -1, note: '', noteTs: -1 });
+      g.q += out ? -q : q; g.def += +l.defQty || 0;
+      var bx = String(l.box || '').trim(); if (bx){ g.box[bx] = (g.box[bx] || 0) + (out ? -q : q); g.boxAll[bx] = 1; }
+      if (!out){ var full = !!(l.name || l.code); if ((full && (!g.mFull || ts >= g.mTs)) || (!full && !g.mFull && ts >= g.mTs)){ g.mTs = ts; g.m = l; g.mFull = full; } }
+      var nt = l.note == null ? '' : String(l.note).trim(); if (nt && ts >= g.noteTs){ g.noteTs = ts; g.note = nt; } });
+    return Object.keys(G).map(function(k){ var g = G[k];
+      var bx = Object.keys(g.box).filter(function(b){ return g.box[b] > 0; }); g.boxes = bx.length ? bx : Object.keys(g.boxAll);
+      var al = g.m ? norm(g.m.altBarcode) : ''; g.alt = al && al !== norm(g.bc) ? String(g.m.altBarcode).trim() : '';
+      return g; }).filter(function(g){ return g.q > 0 || g.def > 0; });
   }
 
   root.SETTLE_STAR = { looks: looks, parse: parse, compare: compare, bkey: bkey, nameDate: nameDate, nameQty: nameQty, load: load, stockAt: stockAt };

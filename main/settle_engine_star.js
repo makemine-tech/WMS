@@ -228,13 +228,18 @@
       var stk = wb.worksheets.filter(function(ws){ return /기준_재고$/.test(ws.name); })[0];
       if (stk){
         var G = window.SETTLE_STAR.stockAt(S.logs, END).sort(function(a, b){ var x = (a.m && a.m.brand) || '', y = (b.m && b.m.brand) || ''; return x.localeCompare(y, 'ko') || a.bc.localeCompare(b.bc); });
-        var sty = []; stk.getRow(2).eachCell({ includeEmpty: true }, function(c, n){ sty[n] = clone(c.style); });
-        for (var r5 = 2; r5 <= stk.rowCount; r5++){ stk.getRow(r5).eachCell(function(c){ c.value = null; }); }
+        /* 2026-12-03 대표님: 재고관리 페이지 「마감일자 기준 재고」 다운로드와 같은 열 — 불량·비고까지 (전엔 불량 출고를 빼먹고 비고는 안 써서 빈칸) */
+        var HD = ['박스바코드', '바코드', '대체바코드', '품명', '브랜드', '품번', '컬러', '사이즈', '원산지', '마감재고(' + END + ')', '불량', '비고'];
+        var hSty = clone(stk.getRow(1).getCell(1).style), sty = [], s1 = null;
+        stk.getRow(2).eachCell({ includeEmpty: true }, function(c, n){ sty[n] = clone(c.style); if (!s1) s1 = sty[n]; });
+        for (var r5 = 1; r5 <= stk.rowCount; r5++){ stk.getRow(r5).eachCell({ includeEmpty: true }, function(c){ c.value = null; }); }
         stk.name = END.slice(5).replace('-', '') + '기준_재고';
-        stk.getCell('I1').value = '마감재고(' + END + ')';
-        G.forEach(function(g, i){ var m = g.m || {}, row = stk.getRow(2 + i), bx = Object.keys(g.box).filter(function(k){ return g.box[k] > 0; });
-          [bx.join(', '), g.bc, m.name || '', m.brand || '', m.code || '', m.color || '', m.size || '', m.origin || '', g.q, g.def].forEach(function(v, j){ var cell = row.getCell(j + 1); cell.value = v; if (sty[j + 1]) cell.style = sty[j + 1]; }); });
-        log.push(['자동 적용', '재고 시트 「' + stk.name + '」 = STAR 재고관리 ' + END + ' 마감 ' + G.length + '바코드 · ' + won(G.reduce(function(s, g){ return s + g.q; }, 0)) + '개']);
+        HD.forEach(function(h, j){ var c = stk.getRow(1).getCell(j + 1); c.value = h; if (hSty) c.style = hSty; });
+        [16, 16, 16, 24, 10, 12, 10, 8, 10, 14, 8, 30].forEach(function(w, j){ stk.getColumn(j + 1).width = w; });
+        var nDef = 0, nNote = 0;
+        G.forEach(function(g, i){ var m = g.m || {}, row = stk.getRow(2 + i); if (g.def) nDef++; if (g.note) nNote++;
+          [g.boxes.join(', '), g.bc, g.alt || '', m.name || '', m.brand || '', m.code || '', m.color || '', m.size || '', m.origin || '', g.q, g.def, g.note || ''].forEach(function(v, j){ var cell = row.getCell(j + 1); cell.value = v; var s = sty[j + 1] || s1; if (s) cell.style = s; }); });
+        log.push(['자동 적용', '재고 시트 「' + stk.name + '」 = STAR 재고관리 ' + END + ' 마감 ' + G.length + '바코드 · ' + won(G.reduce(function(s, g){ return s + g.q; }, 0)) + '개 · 불량 ' + nDef + '바코드 ' + won(G.reduce(function(s, g){ return s + g.def; }, 0)) + '개 · 비고 ' + nNote + '줄']);
       }
 
       for (var q2 = log.length - 1; q2 >= 0; q2--) if (/시트 「용차비」 — 제목이 안 맞는 열/.test(log[q2][1])) log.splice(q2, 1);   /* 결제방법·인수증 열은 원래 비어 있음 */
@@ -267,7 +272,8 @@
       { d: '2026-12-03', t: '정산서 = 파일함에 올린 작업 엑셀로만 — 엑셀 없는 STAR 입고는 출고로 나갔어도 줄·시트를 만들지 않고 특이사항으로 알림(입고검수 엑셀을 올리면 들어감) · 바코드·수량 똑같은 입고→출고(재고제로화 등) = 임의 변동, 정산 안 함' },
       R('컨테이너 까대기 = 대표님 기록(달마다 대화창으로 받아 CONT 에 넣음, 무슨 물건·AG·작업 엑셀 함께)이 우선 · 화물관리와 크로스 체크해 한쪽에만 있으면 특이사항 · 대표님 기록이 없는 달은 화물관리 스타 입고 중 20피트·40피트·컨테이너 메모 → 20피트 200,000 · 40피트 400,000'),
       R('공간비 = 지난달 그대로 · 용차비 = 화물 청구서 스타인터내셔널 건(용차비 시트 합계)'),
-      R('말일 재고 시트 = STAR 재고관리 말일 마감 재고 (바코드별, 박스·품명·브랜드·품번·컬러·사이즈·원산지·불량)')
+      R('말일 재고 시트 = STAR 재고관리 말일 마감 재고 (바코드별, 박스·품명·브랜드·품번·컬러·사이즈·원산지·불량)'),
+      { d: '2026-12-03', t: '말일 재고 시트 = 재고관리 「마감일자 기준 재고」 다운로드와 같은 열(박스바코드·바코드·대체바코드·품명·브랜드·품번·컬러·사이즈·원산지·마감재고·불량·비고) — 불량 = 불량 입고 − 불량 출고, 비고 = 그 바코드의 가장 최근 비고' }
     ],
     afterBuild: after
   };
