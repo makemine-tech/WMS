@@ -57,7 +57,9 @@
       var s = f.sheets[i];
       if (has(s, ['박스바코드','바코드','수량'])) return 'move';                                   /* 재고출고양식 (본사이관 등) */
       if ((s.name === '약식' || s.name === '검수파일') && f.sheets.some(function(x){ return x.name === '약식'; })) return 'in';   /* 검수 끝난 입고 */
+      if (has(s, ['바코드']) && (s.headers.has('입고검수수량') || s.headers.has('입고검수수량(정상)')) && /검수/.test(name)) return 'in';   /* 2026-11~ 입고검수 엑셀 (Sheet1 바코드·입고검수수량) */
       if (has(s, ['발주번호','물류센터','확정수량']) && /쿠팡\s*출고|쿠팡출고|택배쉽먼트|스타/.test(name)) return 'po';   /* 스타 쿠팡 출고 발주서 (이름으로 앳댓·포인트 발주서와 구분) */
+      if (has(s, ['PO번호','바코드','출고수량']) && /쿠팡\s*출고|쿠팡출고/.test(name)) return 'po';   /* 2026-11~ 「작업기록기준」 실출고 엑셀 */
     }
     return null;
   }
@@ -76,10 +78,19 @@
     for (i = 0; i < sn.length && !out.dir; i++){
       T = table(wb.Sheets[sn[i]], ['발주번호','물류센터']); if (!T) continue;
       c = function(n){ return T.head.indexOf(n); };
-      var iQ = c('확정수량') >= 0 ? c('확정수량') : c('발주수량'), iB = c('원본바코드') >= 0 ? c('원본바코드') : c('SKUBarcode'), iN = c('SKU이름'), iC = c('물류센터');
+      /* 수량 = 실출고가능수량(있으면 — 실제로 나간 수, 1107 푸마 「검수동시」 1734 = 파일 이름) → 확정수량 → 발주수량 */
+      var iQ = c('실출고가능수량') >= 0 ? c('실출고가능수량') : c('확정수량') >= 0 ? c('확정수량') : c('발주수량'), iB = c('원본바코드') >= 0 ? c('원본바코드') : c('SKUBarcode'), iN = c('SKU이름'), iC = c('물류센터');
       if (iQ < 0 || iB < 0) continue;
       out.dir = 'out'; out.kind = '쿠팡출고'; out.sheet = sn[i];
       T.rows.forEach(function(r){ add(r[iB], r[iQ], String(r[iN] || '').trim(), String(r[iC] || '').trim()); });
+    }
+    /* 1-2) 실출고 작업기록 (2026-11~ 「작업기록기준」: PO번호·바코드·센터·발주수량·출고수량) — 출고수량 = 실제로 나간 수 */
+    for (i = 0; i < sn.length && !out.dir; i++){
+      T = table(wb.Sheets[sn[i]], ['PO번호','바코드','출고수량']); if (!T) continue;
+      c = function(n){ return T.head.indexOf(n); };
+      var jQ = c('출고수량'), jB = c('바코드'), jN = c('상품명'), jC = c('센터');
+      out.dir = 'out'; out.kind = '쿠팡출고'; out.sheet = sn[i];
+      T.rows.forEach(function(r){ add(r[jB], r[jQ], String(r[jN] || '').trim(), jC >= 0 ? String(r[jC] || '').trim() : ''); });
     }
     /* 2) 재고출고양식 — 박스바코드·바코드·수량·비고 */
     for (i = 0; i < sn.length && !out.dir; i++){
@@ -101,6 +112,15 @@
         out.dir = 'in'; out.kind = '입고(검수)'; out.sheet = '약식';
         T.rows.forEach(function(r){ add(r[c('바코드')], r[c('수량')], [r[iCd], r[iNm]].filter(Boolean).join(' '), ''); });
       }
+    }
+    /* 4) 입고검수 엑셀 (2026-11~ Sheet1: 바코드 · 입고검수수량 또는 입고검수수량(정상)) — 검수수량 = 정상 수량 (1106 아디다스 4567 = 파일 이름) */
+    for (i = 0; i < sn.length && !out.dir; i++){
+      T = table(wb.Sheets[sn[i]], ['바코드']); if (!T) continue;
+      c = function(n){ return T.head.indexOf(n); };
+      var kQ = c('입고검수수량(정상)') >= 0 ? c('입고검수수량(정상)') : c('입고검수수량'); if (kQ < 0) continue;
+      var kN = c('상품명'), kC = c('품번');
+      out.dir = 'in'; out.kind = '입고(검수)'; out.sheet = sn[i];
+      T.rows.forEach(function(r){ add(r[c('바코드')], r[kQ], [kC >= 0 ? r[kC] : '', kN >= 0 ? r[kN] : ''].filter(Boolean).join(' '), ''); });
     }
     return out;
   }
